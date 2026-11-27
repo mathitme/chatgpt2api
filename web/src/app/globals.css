@@ -132,6 +132,108 @@
   }
 }
 
+@layer components {
+  .chat-markdown > :first-child {
+    margin-top: 0;
+  }
+
+  .chat-markdown > :last-child {
+    margin-bottom: 0;
+  }
+
+  .chat-markdown h1,
+  .chat-markdown h2,
+  .chat-markdown h3,
+  .chat-markdown h4 {
+    margin: 1.25rem 0 0.5rem;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .chat-markdown h1 { font-size: 1.35rem; }
+  .chat-markdown h2 { font-size: 1.2rem; }
+  .chat-markdown h3 { font-size: 1.05rem; }
+  .chat-markdown p,
+  .chat-markdown ul,
+  .chat-markdown ol,
+  .chat-markdown blockquote,
+  .chat-markdown pre {
+    margin: 0.75rem 0;
+  }
+
+  .chat-markdown ul,
+  .chat-markdown ol {
+    padding-left: 1.5rem;
+  }
+
+  .chat-markdown ul { list-style: disc; }
+  .chat-markdown ol { list-style: decimal; }
+
+  .chat-markdown li + li {
+    margin-top: 0.25rem;
+  }
+
+  .chat-markdown a {
+    color: rgb(37 99 235);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .chat-markdown blockquote {
+    border-left: 3px solid rgb(214 211 209);
+    padding-left: 0.9rem;
+    color: rgb(120 113 108);
+  }
+
+  .chat-markdown code {
+    border-radius: 0.3rem;
+    background: rgb(231 229 228 / 0.7);
+    padding: 0.12rem 0.3rem;
+    font-family: var(--font-geist-mono), monospace;
+    font-size: 0.9em;
+  }
+
+  .chat-markdown pre {
+    overflow-x: auto;
+    border-radius: 0.5rem;
+    background: rgb(28 25 23 / 0.95);
+    padding: 0.9rem 1rem;
+    color: rgb(245 245 244);
+  }
+
+  .chat-markdown pre code {
+    background: transparent;
+    padding: 0;
+    font-size: 0.85em;
+  }
+
+  .chat-markdown table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+  }
+
+  .chat-markdown th,
+  .chat-markdown td {
+    border: 1px solid rgb(214 211 209);
+    padding: 0.35rem 0.6rem;
+    text-align: left;
+  }
+
+  .chat-markdown th {
+    background: rgb(245 245 244 / 0.8);
+    font-weight: 600;
+  }
+
+  .dark .chat-markdown a { color: rgb(147 197 253); }
+  .dark .chat-markdown blockquote { border-color: rgb(120 113 108); color: rgb(168 162 158); }
+  .dark .chat-markdown code { background: rgb(68 64 60 / 0.8); }
+  .dark .chat-markdown th,
+  .dark .chat-markdown td { border-color: rgb(87 83 78); }
+  .dark .chat-markdown th { background: rgb(68 64 60 / 0.65); }
+}
+
 @layer utilities {
   .hide-scrollbar {
     -ms-overflow-style: none;

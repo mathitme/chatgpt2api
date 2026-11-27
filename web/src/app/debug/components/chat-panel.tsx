@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { ImagePlus, LoaderCircle, Send, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -212,7 +214,11 @@ export function ChatPanel() {
                   ))}
                 </div>
               ) : null}
-              {messageText(message) ? <div className="whitespace-pre-wrap leading-7 text-stone-700 dark:text-stone-300">{messageText(message)}</div> : null}
+              {messageText(message) ? (
+                <div className="chat-markdown leading-7 text-stone-700 dark:text-stone-300">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{messageText(message)}</ReactMarkdown>
+                </div>
+              ) : null}
             </div>
           )) : (
             <div className="flex h-full items-center justify-center text-sm text-stone-400 dark:text-stone-500">暂无对话消息</div>

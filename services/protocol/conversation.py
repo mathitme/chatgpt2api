@@ -15,6 +15,7 @@ from services.account_service import account_service
 from services.config import config
 from services.image_storage_service import image_storage_service
 from services.openai_backend_api import ImageContentPolicyError, ImagePollTimeoutError, OpenAIBackendAPI
+from services.protocol.genui_sanitizer import DilSanitizer, sanitize_text
 from utils.helper import (
     IMAGE_MODELS,
     extract_image_from_message_content,
@@ -313,6 +314,8 @@ class ConversationRequest:
 class ConversationState:
     text: str = ""
     raw_text: str = ""
+    sanitized_raw_text: str = ""
+    output_sanitizer: DilSanitizer = field(default_factory=DilSanitizer)
     conversation_id: str = ""
     file_ids: list[str] = field(default_factory=list)
     sediment_ids: list[str] = field(default_factory=list)
@@ -415,7 +418,7 @@ def strip_history(text: str, history_text: str = "") -> str:
     return text
 
 
-def sanitize_output_text(text: str) -> str:
+def _sanitize_annotation_markup(text: str) -> str:
     text = str(text or "")
 
     def is_internal_annotation_part(part: str) -> bool:
@@ -465,6 +468,16 @@ def sanitize_output_text(text: str) -> str:
     text = re.sub(r"\ue200([^\ue201]*)\ue201", replace_annotation, text)
     text = re.sub(r"\ue200[^\ue201]*$", "", text)
     return text
+
+
+def sanitize_output_text(text: str) -> str:
+    # JSON 二次编码可能把 PUA 控制符保留成字面量 \\uXXXX。
+    text = re.sub(
+        r"\\\\u([0-9a-fA-F]{4})",
+        lambda match: chr(int(match.group(1), 16)),
+        str(text or ""),
+    )
+    return _sanitize_annotation_markup(sanitize_text(text))
 
 
 def assistant_raw_text(event: dict[str, Any], current_text: str = "", history_text: str = "") -> str:
@@ -652,6 +665,10 @@ def iter_conversation_payloads(payloads: Iterator[str], history_text: str = "",
         if not payload:
             continue
         if payload == "[DONE]":
+            final_delta = state.output_sanitizer.flush()
+            if final_delta:
+                state.text += final_delta
+                yield conversation_base_event("conversation.delta", state, delta=final_delta)
             yield conversation_base_event("conversation.done", state, done=True)
             break
         try:
@@ -667,15 +684,30 @@ def iter_conversation_payloads(payloads: Iterator[str], history_text: str = "",
         if history_index < len(history_messages) and event_assistant_text(event, history_text) == history_messages[history_index]:
             history_index += 1
             state.raw_text = ""
+            state.sanitized_raw_text = ""
+            state.output_sanitizer = DilSanitizer()
             state.text = ""
             continue
         next_raw_text = assistant_raw_text(event, state.raw_text, history_text)
-        next_text = sanitize_output_text(next_raw_text)
+        unescaped_raw_text = re.sub(
+            r"\\\\u([0-9a-fA-F]{4})",
+            lambda match: chr(int(match.group(1), 16)),
+            next_raw_text,
+        )
+        cleaned_raw_text = unescaped_raw_text
+        is_append = cleaned_raw_text.startswith(state.sanitized_raw_text)
+        if is_append:
+            visible_delta = state.output_sanitizer.feed(cleaned_raw_text[len(state.sanitized_raw_text):])
+            next_text = state.text + visible_delta
+        else:
+            state.output_sanitizer = DilSanitizer()
+            visible_delta = state.output_sanitizer.feed(cleaned_raw_text)
+            next_text = visible_delta
+        state.sanitized_raw_text = cleaned_raw_text
         state.raw_text = next_raw_text
         if next_text != state.text:
-            delta = next_text[len(state.text):] if next_text.startswith(state.text) else next_text
             state.text = next_text
-            yield conversation_base_event("conversation.delta", state, raw=event, delta=delta)
+            yield conversation_base_event("conversation.delta", state, raw=event, delta=visible_delta)
             continue
         yield conversation_base_event("conversation.event", state, raw=event)
 
