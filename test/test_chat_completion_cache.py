@@ -9,6 +9,7 @@ from services.config import config
 from services.protocol import openai_v1_chat_complete, openai_v1_response
 from services.protocol.chat_completion_cache import cache_key, chat_completion_cache
 from services.protocol.conversation import iter_conversation_payloads, sanitize_output_text
+from services.protocol.genui_sanitizer import DilSanitizer
 from utils.helper import extract_image_from_message_content
 
 
@@ -267,6 +268,31 @@ class ChatCompletionCacheTests(unittest.TestCase):
     def test_output_sanitizer_preserves_code_spaces_before_punctuation(self) -> None:
         self.assertEqual(sanitize_output_text("find ."), "find .")
         self.assertEqual(sanitize_output_text("if ! test -f x; then"), "if ! test -f x; then")
+
+    def test_output_sanitizer_removes_each_object_array_and_property_refs(self) -> None:
+        text = (
+            '{#each [{n:"中国内地",v:"22.29%",c:"#16A085"},'
+            '{n:"中国香港",v:"4.72%",c:"#D69B42"}] as x}'
+            '{x.n}{x.v}{/each}'
+        )
+        self.assertEqual(sanitize_output_text(text), "")
+
+    def test_output_sanitizer_removes_orphaned_each_tail(self) -> None:
+        text = (
+            ',{n:"中国内地",v:"22.29%",c:"#16A085"},'
+            '{n:"中国香港",v:"4.72%",c:"#D69B42"}] as x}\n'
+            '{x.n}\n{x.v}'
+        )
+        self.assertEqual(sanitize_output_text(text), "")
+
+    def test_stream_sanitizer_removes_split_each_property_refs(self) -> None:
+        text = (
+            '{#each [{n:"中国内地",v:"22.29%"}] as x}'
+            '{x.n}{x.v}{/each}'
+        )
+        sanitizer = DilSanitizer()
+        result = ''.join(sanitizer.feed(char) for char in text) + sanitizer.flush()
+        self.assertEqual(result, "")
 
     def test_stream_sanitizer_does_not_emit_partial_annotation_or_repeat_prefix(self) -> None:
         events = [

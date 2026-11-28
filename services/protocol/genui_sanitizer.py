@@ -54,6 +54,19 @@ _TAG_PREFIX_RE = re.compile(r'</?\s*[A-Za-z]{0,24}$')  # partial tag at buf end
 _DIRECTIVE_RE = re.compile(
     r'\{[@#/]:?\s*(?:body|html|const|debug|render|attach|spread|style|'
     r'each|if|await|key|snippet|else|then|catch|finally)\b')
+# A directive keyword may be split across streaming chunks. Hold a short
+# brace-plus-word prefix so `{#e` cannot leak before the next chunk proves that
+# it is `{#each ...}`.
+_DIRECTIVE_PREFIX_RE = re.compile(r'\{[@#/]:?\s*[A-Za-z]{0,24}$')
+# Svelte/DIL template expressions inside a block. The old `{word}` check
+# missed property references such as `{x.n}`, which then leaked into replies.
+_TEMPLATE_EXPR_RE = re.compile(
+    r'\{\s*[A-Za-z_$][\w$]*(?:\s*(?:\.|\?\.)\s*[A-Za-z_$][\w$]*)+\s*\}'
+)
+_TEMPLATE_EXPR_PREFIX_RE = re.compile(
+    r'\{\s*[A-Za-z_$][\w$]*(?:\s*(?:\.|\?\.)?\s*[A-Za-z_$][\w$]*)?'
+    r'\s*(?:\.|\?\.)?\s*$'
+)
 
 MAX_HOLD = 8000  # fail-open cap for never-closing constructs
 
@@ -130,6 +143,47 @@ def _balanced_end(text, i, limit=_PAYLOAD_HOLD_MAX):
             if depth == 0:
                 return k if ch == close_ch else -1
         k += 1
+    return -1
+
+
+def _orphan_each_end(text, i):
+    """Find a leaked ``each`` object-array tail without its opening marker."""
+    n = len(text)
+    pos = i
+    while pos < n and text[pos] == '{':
+        depth = 0
+        quote = None
+        k = pos
+        while k < n:
+            ch = text[k]
+            if quote:
+                if ch == '\\':
+                    k += 2
+                    continue
+                if ch == quote:
+                    quote = None
+            elif ch in ('"', "'"):
+                quote = ch
+            elif ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    k += 1
+                    break
+            k += 1
+        if depth or quote:
+            return -1
+        pos = k
+        while pos < n and text[pos].isspace():
+            pos += 1
+        if pos < n and text[pos] == ',':
+            pos += 1
+            while pos < n and text[pos].isspace():
+                pos += 1
+            continue
+        tail = re.match(r'\]\s+as\s+[A-Za-z_$][\w$]*\s*\}', text[pos:])
+        return pos + tail.end() if tail else -1
     return -1
 
 
@@ -309,6 +363,9 @@ class DilSanitizer:
         self.tag_depth = 0       # bracket depth inside a tag
         self.tag_quote = None    # active quote char inside a tag
         self.dir_depth = 0       # brace depth inside a directive
+        self.dir_quote = None     # active quote inside a directive
+        self._directive_buf = ''  # directive text held for block bookkeeping
+        self.template_depth = 0   # {#each}/{#if}/... blocks containing refs
         self.in_fence = False
         self.in_code = False     # 行内 `code`: 里面的东西一律不动
         # dynamically learned tag names: PascalCase 组件(GenUI 命名规范)或启发式
@@ -380,7 +437,7 @@ class DilSanitizer:
                 i += 1
                 # DIL 块内部的换行: 吞掉下一行的结构缩进 (修复删标签后
                 # 4 空格缩进变成 Markdown 代码块的问题)
-                if self.dil_depth > 0:
+                if self.dil_depth > 0 or self.template_depth > 0:
                     self._swallow_indent = True
                 continue
             if ch == '\ue200':
@@ -497,27 +554,65 @@ class DilSanitizer:
                     if prev != '\\':  # 别拦 LaTeX 的 \[ 显示公式
                         return ''.join(out), tail
             if ch == '{':
+                # 某些增量响应丢了 `{#each` 的开头，只留下对象数组尾巴
+                # `,{n:...}] as x}`；把这段结构代码和其模板引用一起吃掉。
+                orphan_end = _orphan_each_end(text, i)
+                if orphan_end != -1:
+                    if out and out[-1] == ',':
+                        out.pop()
+                        while out and out[-1] in ' \t':
+                            out.pop()
+                    i = orphan_end
+                    while True:
+                        whitespace = re.match(r'\s*', text[i:])
+                        i += whitespace.end()
+                        expr = _TEMPLATE_EXPR_RE.match(text[i:])
+                        if not expr:
+                            break
+                        i += expr.end()
+                    continue
                 if _DIRECTIVE_RE.match(text, i):
                     self.state = 'DIRECTIVE'
-                    self.dir_depth = 0
+                    # The opening `{` and `#`/`/` have been consumed here, so
+                    # start at depth one. This prevents an object literal in
+                    # `{#each [{n: ...}] as x}` from ending the directive early.
+                    self.dir_depth = 1
+                    self.dir_quote = None
+                    self._directive_buf = text[i:i + 2]
                     return ''.join(out), text[i + 2:]
-                if self.dil_depth > 0:
-                    # DIL 块内部: 孤立的模板引用 {word} 丢弃(保护 LaTeX:
-                    # 要求前为空白/行首, 后为空白/换行/标签/缓冲末尾)
-                    m2 = re.match(r'\{[A-Za-z_]\w*\}', text[i:])
+                if not at_eof and _DIRECTIVE_PREFIX_RE.match(text[i:]):
+                    return ''.join(out), text[i:]
+                if self.dil_depth > 0 or self.template_depth > 0:
+                    # DIL/template blocks contain rendering expressions, not
+                    # user prose. Cover both `{item}` and chart fields such as
+                    # `{x.n}` / `{x.v}`; adjacent expressions are valid too.
+                    m2 = _TEMPLATE_EXPR_RE.match(text[i:])
+                    if not m2:
+                        m2 = re.match(r'\{\s*[A-Za-z_$][\w$]*\s*\}', text[i:])
                     if m2:
-                        if m2.end() >= n:
+                        if m2.end() >= n and not at_eof:
                             return ''.join(out), text[i:]  # 跨块, 等待完整
                         prev = (out[-1] if out else self._tail[-1:]) or ''
-                        nxt = text[m2.end()]
-                        if (not prev or prev in ' \t\n') and nxt in ' \t\n<':
-                            i = m2.end()
+                        end = i + m2.end()
+                        nxt = text[end] if end < n else ''
+                        if self.template_depth > 0 or (
+                            (not prev or prev in ' \t\n')
+                            and (not nxt or nxt in ' \t\n<{')
+                        ):
+                            i = end
                             if nxt in ' \t':
                                 j = i
                                 while j < n and text[j] in ' \t':
                                     j += 1
                                 i = j
                             continue
+                    if self.template_depth > 0 and not at_eof:
+                        # A property expression can itself be split as
+                        # `{x`, `{x.`, `{x.n}` across deltas. Hold its prefix;
+                        # otherwise the prefix is already visible when `}`
+                        # arrives and cannot be retracted.
+                        if _TEMPLATE_EXPR_PREFIX_RE.match(text[i:]):
+                            return ''.join(out), text[i:]
                 if i + 1 >= n:
                     return ''.join(out), text[i:]  # lone '{' at buffer end
                 out.append(ch)
@@ -582,22 +677,40 @@ class DilSanitizer:
             return ''
         return tag_display_text(raw)
 
+    def _finish_directive(self, raw):
+        """Update template-block depth after consuming one directive."""
+        body = raw[1:-1].strip() if raw.startswith('{') and raw.endswith('}') else raw.strip()
+        if re.match(r'#[ ]*(?:each|if|await|key|snippet)\b', body):
+            self.template_depth += 1
+        elif re.match(r'/[ ]*(?:each|if|await|key|snippet)\b', body):
+            self.template_depth = max(0, self.template_depth - 1)
+
     def _scan_directive(self, text):
         i = 0
         n = len(text)
         while i < n:
             ch = text[i]
-            if ch == '{':
+            if self.dir_quote:
+                if ch == '\\':
+                    i = min(i + 2, n)
+                    continue
+                if ch == self.dir_quote:
+                    self.dir_quote = None
+            elif ch in ('"', "'"):
+                self.dir_quote = ch
+            elif ch == '{':
                 self.dir_depth += 1
             elif ch == '}':
                 self.dir_depth -= 1
                 if self.dir_depth <= 0:
+                    raw = self._directive_buf + text[:i + 1]
+                    self._directive_buf = ''
+                    self.dir_quote = None
                     self.state = 'TEXT'
+                    self._finish_directive(raw)
                     return text[i + 1:]
-            elif ch == '\n' and self.dir_depth <= 0:
-                self.state = 'TEXT'
-                return text[i + 1:]
             i += 1
+        self._directive_buf += text[:i]
         return ''
 
     def _scan_pua(self, text):
@@ -668,6 +781,8 @@ class DilSanitizer:
         self.in_code = False
         self._swallow_indent = False
         self._tag_buf = ''
+        self._directive_buf = ''
+        self.dir_quote = None
         return out
 
 
