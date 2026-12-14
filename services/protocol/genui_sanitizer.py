@@ -30,6 +30,7 @@ Design notes:
   sequence that never closes is dropped, never leaked raw.
 """
 
+import ast
 import json
 import re
 
@@ -40,7 +41,7 @@ _DIL_TAGS = frozenset(
     'divider spacer progress markdown button checkbox radio textarea input '
     'slider select option link image img asyncimage cite elicitation '
     'elicitationsgroup followup command table table-row table-cell '
-    'math equation formula latex chart callout '
+    'math equation formula latex chart callout pressable '
     # 018: 图表/表单类小写组件(patch 015 的白名单漏掉, 曾把标签原文漏到正文里)
     'caption figcaption figure form field label note legend footnote '
     'hint tip'.split()
@@ -67,6 +68,185 @@ _TEMPLATE_EXPR_PREFIX_RE = re.compile(
     r'\{\s*[A-Za-z_$][\w$]*(?:\s*(?:\.|\?\.)?\s*[A-Za-z_$][\w$]*)?'
     r'\s*(?:\.|\?\.)?\s*$'
 )
+# GenUI formatting expressions can appear before the first component tag, for
+# example ``{String(i+1).padStart(2,"0")}``, or inside a repeated row as
+# ``{i+1}``. The expression cannot be rendered by a plain Markdown client.
+# Keep the expression single-line and brace-free so ordinary prose/LaTeX is
+# not consumed across a paragraph.
+_GENUI_EXPR_RE = re.compile(r'\{\s*[A-Za-z_$][^{}\n]*\}')
+_GENUI_INLINE_EXPR_RE = re.compile(
+    r'\{\s*[A-Za-z_$][^{}\n]*(?:[().+\-*/?:]|=>)[^{}\n]*\}'
+)
+_GENUI_INLINE_EXPR_PREFIX_RE = re.compile(
+    r'\{\s*[A-Za-z_$][^{}\n]*$'
+)
+_INDEX_EXPR_RE = re.compile(r'\b(?:i|idx|index)\s*\+\s*1\b', re.IGNORECASE)
+
+
+def _is_index_expression(raw):
+    """Whether a template expression is a generated list index."""
+    inner = raw.strip()[1:-1]
+    return bool(
+        _INDEX_EXPR_RE.search(inner)
+        or re.search(r'\b(?:i|idx|index)\b', inner, re.IGNORECASE)
+        and re.search(r'\b(?:String|Number)\s*\(', inner)
+    )
+
+
+def _is_genui_inline_expression(raw):
+    """Recognize generated index formatting without eating ordinary prose."""
+    inner = raw.strip()[1:-1].strip()
+    return _is_index_expression(raw) or bool(
+        re.match(r'^(?:String|Number|Boolean|Math)\s*\(', inner)
+        and re.search(r'[.)]', inner)
+    )
+
+
+def _braced_end(text, start):
+    """Return the end of a JavaScript brace expression, or -1."""
+    depth = 0
+    quote = None
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == '\\':
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return -1
+
+
+def _each_blocks(text):
+    """Yield ``(start, end, opening, body)`` for balanced each blocks."""
+    search_from = 0
+    while True:
+        opening_start = text.find('{#each', search_from)
+        if opening_start < 0:
+            return
+        opening_end = _braced_end(text, opening_start)
+        if opening_end < 0:
+            return
+        depth = 1
+        cursor = opening_end
+        closing_start = -1
+        while depth:
+            next_open = text.find('{#each', cursor)
+            next_close = text.find('{/each', cursor)
+            if next_close < 0:
+                return
+            if next_open >= 0 and next_open < next_close:
+                token_end = _braced_end(text, next_open)
+                if token_end < 0:
+                    return
+                depth += 1
+                cursor = token_end
+            else:
+                closing_start = next_close
+                token_end = _braced_end(text, next_close)
+                if token_end < 0:
+                    return
+                depth -= 1
+                cursor = token_end
+        yield opening_start, cursor, text[opening_start:opening_end], text[opening_end:closing_start]
+        search_from = cursor
+
+
+def _literal_each_items(opening):
+    """Parse the small literal arrays used by generated GenUI lists."""
+    match = re.match(r'\{#each\s+(.*?)\s+as\s+([A-Za-z_$][\w$]*)(?:\s*,\s*([A-Za-z_$][\w$]*))?', opening, re.S)
+    if not match:
+        return None
+    source = match.group(1).strip()
+    if not source.startswith('[') or not source.endswith(']'):
+        return None
+    try:
+        return ast.literal_eval(source)
+    except (SyntaxError, ValueError):
+        # GenUI commonly emits JavaScript object literals with unquoted keys.
+        normalized = re.sub(r'([\[{,]\s*)([A-Za-z_$][\w$]*)\s*:', r"\1'\2':", source)
+        try:
+            return ast.literal_eval(normalized)
+        except (SyntaxError, ValueError):
+            return None
+
+
+def _each_expression_value(expression, item, index, alias, index_alias):
+    expression = expression.strip()
+    if re.search(r'\b(?:String|Number)\s*\(', expression) and re.search(
+        rf'\b{re.escape(index_alias or "i")}\s*\+\s*1\b', expression
+    ):
+        value = str(index + 1)
+        width = re.search(r'padStart\s*\(\s*(\d+)', expression)
+        return value.zfill(int(width.group(1))) if width else value
+    if index_alias and re.fullmatch(rf'{re.escape(index_alias)}\s*\+\s*1', expression):
+        return str(index + 1)
+    if re.fullmatch(rf'{re.escape(index_alias or "i")}', expression):
+        return str(index)
+    prefix = re.match(rf'{re.escape(alias)}((?:\.[A-Za-z_$][\w$]*)*)$', expression)
+    if not prefix:
+        return ''
+    value = item
+    for key in prefix.group(1).split('.')[1:]:
+        if isinstance(value, dict):
+            value = value.get(key, '')
+        else:
+            value = ''
+    if isinstance(value, (dict, list)):
+        return ''
+    return str(value) if value is not None else ''
+
+
+def _expand_each_lists(text):
+    """Expand literal GenUI lists so their readable rows survive sanitizing."""
+    while True:
+        block = next(_each_blocks(text), None)
+        if not block:
+            return text
+        start, end, opening, body = block
+        items = _literal_each_items(opening)
+        # Data visualizations use the same each syntax but have no readable
+        # list rows. Only expand blocks that actually render list-like widgets.
+        if not isinstance(items, (list, tuple)) or not re.search(
+            r'<(?:pressable|button|row|list-item|li)\b', body, re.I
+        ):
+            return text
+        match = re.match(r'\{#each\s+.*?\s+as\s+([A-Za-z_$][\w$]*)(?:\s*,\s*([A-Za-z_$][\w$]*))?', opening, re.S)
+        if not match:
+            return text
+        alias, index_alias = match.group(1), match.group(2)
+
+        def replace_expression(expression_match):
+            expression = expression_match.group(1)
+            value = _each_expression_value(
+                expression, item, item_index, alias, index_alias
+            )
+            # Leave component attribute expressions intact. The tag scanner
+            # will consume them; replacing them here would damage nested
+            # objects such as ``border={{size: 1}}``.
+            known = (
+                re.match(rf'^{re.escape(alias)}(?:\.|$)', expression.strip())
+                or re.match(r'^(?:i|idx|index)\s*(?:\+|$)', expression.strip())
+                or (index_alias and re.match(rf'^{re.escape(index_alias)}(?:\s|\+|$)', expression.strip()))
+                or re.match(r'^(?:String|Number)\s*\(', expression.strip())
+            )
+            return value if known else expression_match.group(0)
+
+        rows = []
+        for item_index, item in enumerate(items):
+            row = re.sub(r'\{([^{}\n]*)\}', replace_expression, body)
+            rows.append(row)
+        text = text[:start] + '\n'.join(rows) + text[end:]
 
 MAX_HOLD = 8000  # fail-open cap for never-closing constructs
 
@@ -378,18 +558,48 @@ class DilSanitizer:
         # 删标签后若保留会变成 Markdown 代码块(4+空格), 导致 **加粗** 与
         # \[公式\] 无法渲染——必须一并吞掉 (跨 chunk 用持久标志)
         self._swallow_indent = False
+        self._swallow_expr_spacing = False
         self._tag_buf = ''     # 正在跨 chunk 解析的标签原文(取属性文字用)
         self._tail = ''        # 最近输出字符, 用于模板引用判定
         self._tag_is_close = False  # 当前 TAG 是否为闭合标签
+        # Literal each blocks are buffered during streaming so their readable
+        # items can be expanded before template expressions are discarded.
+        self._each_capture = None
+        self._each_capture_depth = 0
 
     # -- scanners ---------------------------------------------------------
 
+    def _scan_each_capture(self, text, at_eof=False):
+        """Buffer a literal each block until its closing directive arrives."""
+        self._each_capture += text
+        block = next(_each_blocks(self._each_capture), None)
+        if not block:
+            return '', ''
+        start, end, _opening, _body = block
+        if start:
+            # The capture always starts at an each directive. Keep unrelated
+            # prefix text safe in case a malformed upstream patch got here.
+            return '', ''
+        captured = self._each_capture[:end]
+        remainder = self._each_capture[end:]
+        self._each_capture = None
+        self._each_capture_depth = 0
+        self.template_depth = max(0, self.template_depth - 1)
+        expanded = _expand_each_lists(captured)
+        return self._scan_text(expanded + remainder, at_eof=at_eof)
+
     def _scan_text(self, text, at_eof=False):
+        if self._each_capture is not None:
+            return self._scan_each_capture(text, at_eof)
         out = []
         i = 0
         n = len(text)
         while i < n:
             ch = text[i]
+            if self._swallow_expr_spacing and ch in ' \t.':
+                i += 1
+                continue
+            self._swallow_expr_spacing = False
             # DIL 结构缩进吞除: 换行后且仍在 DIL 块内 → 跳过行首空格/Tab
             # (in_fence 内不吞: 围栏代码需保留原缩进)
             if self._swallow_indent and not self.in_fence:
@@ -582,16 +792,35 @@ class DilSanitizer:
                     return ''.join(out), text[i + 2:]
                 if not at_eof and _DIRECTIVE_PREFIX_RE.match(text[i:]):
                     return ''.join(out), text[i:]
+                # Formatting/index expressions can be emitted before a
+                # component or at top level. They are implementation details,
+                # so remove them even when no enclosing each block survives.
+                inline_expr = _GENUI_INLINE_EXPR_RE.match(text, i)
+                if inline_expr and _is_genui_inline_expression(inline_expr.group(0)):
+                    is_index = _is_index_expression(inline_expr.group(0))
+                    i = inline_expr.end()
+                    if is_index:
+                        while i < n and text[i] in ' \t.':
+                            i += 1
+                        self._swallow_expr_spacing = True
+                    continue
+                if not at_eof and _GENUI_INLINE_EXPR_PREFIX_RE.match(text[i:]):
+                    return ''.join(out), text[i:]
                 if self.dil_depth > 0 or self.template_depth > 0:
                     # DIL/template blocks contain rendering expressions, not
-                    # user prose. Cover both `{item}` and chart fields such as
-                    # `{x.n}` / `{x.v}`; adjacent expressions are valid too.
-                    m2 = _TEMPLATE_EXPR_RE.match(text[i:])
+                    # user prose. Cover both `{item}`, `{i+1}`, and chart
+                    # fields such as `{x.n}` / `{x.v}`; adjacent expressions
+                    # are valid too.
+                    m2 = _GENUI_EXPR_RE.match(text[i:])
+                    if not m2:
+                        m2 = _TEMPLATE_EXPR_RE.match(text[i:])
                     if not m2:
                         m2 = re.match(r'\{\s*[A-Za-z_$][\w$]*\s*\}', text[i:])
                     if m2:
-                        if m2.end() >= n and not at_eof:
-                            return ''.join(out), text[i:]  # 跨块, 等待完整
+                        # The regex already includes the closing brace. A
+                        # complete expression at the end of a chunk is safe to
+                        # consume; only the separate prefix rule below needs to
+                        # wait for another chunk.
                         prev = (out[-1] if out else self._tail[-1:]) or ''
                         end = i + m2.end()
                         nxt = text[end] if end < n else ''
@@ -599,8 +828,13 @@ class DilSanitizer:
                             (not prev or prev in ' \t\n')
                             and (not nxt or nxt in ' \t\n<{')
                         ):
+                            is_index = _is_index_expression(m2.group(0))
                             i = end
-                            if nxt in ' \t':
+                            if is_index:
+                                while i < n and text[i] in ' \t.':
+                                    i += 1
+                                self._swallow_expr_spacing = True
+                            elif nxt in ' \t':
                                 j = i
                                 while j < n and text[j] in ' \t':
                                     j += 1
@@ -684,6 +918,9 @@ class DilSanitizer:
             self.template_depth += 1
         elif re.match(r'/[ ]*(?:each|if|await|key|snippet)\b', body):
             self.template_depth = max(0, self.template_depth - 1)
+        if re.match(r'#[ ]*each\b', body) and isinstance(_literal_each_items(raw), (list, tuple)):
+            self._each_capture = raw
+            self._each_capture_depth = 1
 
     def _scan_directive(self, text):
         i = 0
@@ -780,9 +1017,15 @@ class DilSanitizer:
         self.in_fence = False
         self.in_code = False
         self._swallow_indent = False
+        self._swallow_expr_spacing = False
         self._tag_buf = ''
         self._directive_buf = ''
         self.dir_quote = None
+        if self._each_capture is not None:
+            # An incomplete generated list has no reliable readable rows. Drop
+            # its held UI structure at EOF instead of leaking template syntax.
+            self._each_capture = None
+            self._each_capture_depth = 0
         return out
 
 
@@ -813,6 +1056,7 @@ def tidy_blank_lines(text):
 
 def sanitize_text(text):
     """Sanitize a complete (non-streaming) text."""
+    text = _expand_each_lists(str(text or ""))
     s = DilSanitizer()
     return tidy_blank_lines(s.feed(text) + s.flush())
 
