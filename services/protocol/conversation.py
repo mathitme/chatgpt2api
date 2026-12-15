@@ -418,66 +418,17 @@ def strip_history(text: str, history_text: str = "") -> str:
     return text
 
 
-def _sanitize_annotation_markup(text: str) -> str:
-    text = str(text or "")
-
-    def is_internal_annotation_part(part: str) -> bool:
-        value = part.strip()
-        if not value:
-            return True
-        lower = value.lower()
-        return bool(
-            re.fullmatch(r"turn\d+[a-z]*\d*", lower)
-            or re.fullmatch(r"turn\d+\w*", lower)
-            or lower.startswith(("turn", "source", "sources"))
-        )
-
-    def readable_annotation_part(parts: list[str]) -> str:
-        for part in parts:
-            value = part.strip()
-            if value and not is_internal_annotation_part(value):
-                return value
-        return ""
-
-    def annotation_text(payload: str) -> str:
-        parts = [part.strip() for part in payload.split("\ue202")]
-        kind = (parts[0] if parts else "").lower()
-        data = parts[1:]
-        if kind == "url":
-            label = data[0] if data else ""
-            url = data[1] if len(data) > 1 else ""
-            if label and url.startswith(("http://", "https://")):
-                return f"{label} ({url})"
-            return label or url
-        if kind == "cite":
-            return readable_annotation_part(data)
-        return readable_annotation_part(data)
-
-    def replace_annotation(match: re.Match[str]) -> str:
-        return annotation_text(match.group(1))
-
-    def replace_annotation_before_punctuation(match: re.Match[str]) -> str:
-        leading_space = match.group(1)
-        replacement = annotation_text(match.group(2))
-        return f"{leading_space}{replacement}" if replacement else ""
-
-    # ChatGPT web sometimes returns rich annotation markers using private-use
-    # characters. API clients cannot render those. Preserve readable labels
-    # from entity/link annotations, while removing internal citation pointers.
-    text = re.sub(r"(\s*)\ue200([^\ue201]*)\ue201(?=[.,;:!?])", replace_annotation_before_punctuation, text)
-    text = re.sub(r"\ue200([^\ue201]*)\ue201", replace_annotation, text)
-    text = re.sub(r"\ue200[^\ue201]*$", "", text)
-    return text
-
-
-def sanitize_output_text(text: str) -> str:
+def _decode_output_text(text: str) -> str:
     # JSON 二次编码可能把 PUA 控制符保留成字面量 \\uXXXX。
-    text = re.sub(
+    return re.sub(
         r"\\\\u([0-9a-fA-F]{4})",
         lambda match: chr(int(match.group(1), 16)),
         str(text or ""),
     )
-    return _sanitize_annotation_markup(sanitize_text(text))
+
+
+def sanitize_output_text(text: str) -> str:
+    return sanitize_text(_decode_output_text(text))
 
 
 def assistant_raw_text(event: dict[str, Any], current_text: str = "", history_text: str = "") -> str:
@@ -689,12 +640,7 @@ def iter_conversation_payloads(payloads: Iterator[str], history_text: str = "",
             state.text = ""
             continue
         next_raw_text = assistant_raw_text(event, state.raw_text, history_text)
-        unescaped_raw_text = re.sub(
-            r"\\\\u([0-9a-fA-F]{4})",
-            lambda match: chr(int(match.group(1), 16)),
-            next_raw_text,
-        )
-        cleaned_raw_text = unescaped_raw_text
+        cleaned_raw_text = _decode_output_text(next_raw_text)
         is_append = cleaned_raw_text.startswith(state.sanitized_raw_text)
         if is_append:
             visible_delta = state.output_sanitizer.feed(cleaned_raw_text[len(state.sanitized_raw_text):])
