@@ -131,8 +131,8 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
 		raw, clean := "", ""
+		sanitizer := protocol.NewGenUISanitizer()
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
-			emitted = true
 			if search {
 				raw += value
 				next := protocol.CleanSearchText(raw)
@@ -145,13 +145,25 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 					return nil
 				}
 			}
-			output.WriteString(value)
-			if delta != nil {
-				return delta(value)
+			cleaned := sanitizer.Feed(value)
+			if cleaned != "" {
+				emitted = true
+				output.WriteString(cleaned)
+				if delta != nil {
+					return delta(cleaned)
+				}
 			}
 			return nil
 		})
 		if err == nil {
+			if tail := sanitizer.Flush(); tail != "" {
+				output.WriteString(tail)
+				if delta != nil {
+					if err := delta(tail); err != nil {
+						return output.String(), err
+					}
+				}
+			}
 			s.accounts.MarkTextUsed(ctx, token)
 			if s.config.Account.RemoveConversation && conversationID != "" {
 				client.DeleteConversation(context.Background(), conversationID)

@@ -1,0 +1,62 @@
+package protocol
+
+import "testing"
+
+func TestSanitizeHistoricalGenUIReply(t *testing.T) {
+	text := `<box gap={2} align="center"> <box border radius="lg" padding={3} width="100%" align="center" gap={1}> <title size="lg">整个表示空间 \(V\)</title> <text color="secondary" size="sm">群的所有变换都作用在这个空间上</text> <box background="#DCEAFE" radius="md" padding={3} width="85%" align="center" theme="light" gap={1}> <title color="#174EA6" size="md">不变子空间 \(W\)</title> <text color="secondary" size="sm">单独拿出来，仍然是一个表示</text> </box> <text color="secondary" size="sm">\(W\) 是 \(V\) 的真子空间</text> </box> </box> ## 2. 可约…`
+	want := `  整个表示空间 \(V\) 群的所有变换都作用在这个空间上  不变子空间 \(W\) 单独拿出来，仍然是一个表示  \(W\) 是 \(V\) 的真子空间   ## 2. 可约…`
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("SanitizeText() = %q, want %q", got, want)
+	}
+}
+
+func TestSanitizeGenUIListAndChart(t *testing.T) {
+	list := `{#each [{name:"甲"},{name:"乙"}] as x, i}<pressable onClick={()=>select(x)} border={{size:1}}>{String(i+1).padStart(2,"0")}. {x.name}</pressable>{/each}尾`
+	if got, want := SanitizeText(list), "01. 甲\n02. 乙尾"; got != want {
+		t.Fatalf("list = %q, want %q", got, want)
+	}
+	chart := `{#each [{n:"甲",v:1}] as x}{x.n}{x.v}{/each} 后文`
+	if got, want := SanitizeText(chart), " 后文"; got != want {
+		t.Fatalf("chart = %q, want %q", got, want)
+	}
+}
+
+func TestSanitizeGenUIAnnotationsAndMarkdownCode(t *testing.T) {
+	text := "Repo: \ue200url\ue202basketikun/chatgpt2api\ue202https://github.com/basketikun/chatgpt2api\ue201 details \ue200cite\ue202turn0search0\ue201.`" +
+		`{#each ["A","B"] as x}<button>{x}</button>{/each}` + "\n```html\n<box><text>keep</text></box>\n```"
+	want := "Repo: basketikun/chatgpt2api (https://github.com/basketikun/chatgpt2api) details.`" +
+		`{#each ["A","B"] as x}<button>{x}</button>{/each}` + "\n```html\n<box><text>keep</text></box>\n```"
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("annotations and code = %q, want %q", got, want)
+	}
+}
+
+func TestSanitizeGenUIEntitiesAndWidgets(t *testing.T) {
+	text := "The character is from \ue200entity\ue202Invincible\ue201, details \ue200cite\ue202turn0search0\ue201. " +
+		`<FollowUp label="继续回答"/><math block value="h_n=q_n\\times r_n"/>` +
+		` ["people","Ada Lovelace","mathematician"]`
+	want := "The character is from Invincible, details. 继续回答$$\nh_n=q_n\\times r_n\n$$ Ada Lovelace"
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("entities/widgets = %q, want %q", got, want)
+	}
+}
+
+func TestGenUISanitizerHandlesSplitTokens(t *testing.T) {
+	sanitizer := NewGenUISanitizer()
+	chunks := []string{"前文{#ea", `ch ["甲","乙"] as x}<button>{x}</button>{/each}尾<te`, `xt title="继续"/>`}
+	var got string
+	for _, chunk := range chunks {
+		got += sanitizer.Feed(chunk)
+	}
+	got += sanitizer.Flush()
+	if want := "前文甲\n乙尾继续"; got != want {
+		t.Fatalf("streamed text = %q, want %q", got, want)
+	}
+}
+
+func TestGenUISanitizerPreservesMathAndPlainBraces(t *testing.T) {
+	text := `$X<Y$ and {name} and {x.y} plus <Ce^{-\alpha n}`
+	if got := SanitizeText(text); got != text {
+		t.Fatalf("ordinary math/prose changed: %q", got)
+	}
+}

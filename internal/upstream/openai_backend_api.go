@@ -49,13 +49,16 @@ type OpenAIBackendOptions struct {
 	ImagePollInitialWait     float64
 }
 
+type chatRequirementTokens struct {
+	token     string
+	proof     string
+	turnstile string
+}
+
 type OpenAIBackendAPI struct {
 	baseURL      string
 	accessToken  string
 	accountID    string
-	sentinel     string
-	proof        string
-	turnstile    string
 	accountProxy string
 	proxy        ClientProvider
 	options      OpenAIBackendOptions
@@ -299,9 +302,6 @@ func (u *OpenAIBackendAPI) startConversationWithMessage(ctx context.Context, mes
 	if err := u.bootstrap(ctx); err != nil {
 		return "", "", err
 	}
-	if err := u.chatRequirements(ctx); err != nil {
-		return "", "", err
-	}
 	converted := make([]map[string]any, 0, len(messages))
 	for _, message := range messages {
 		item, err := u.convertMessage(ctx, message)
@@ -317,13 +317,44 @@ func (u *OpenAIBackendAPI) startConversationWithMessage(ctx context.Context, mes
 	payload := u.conversationPayload(converted, model, effort, hints, search)
 	applySystemHints(converted, hints)
 	mimeTypes, uploadIDs := conversationAttachments(converted)
-	conduit, err := u.prepareConversation(ctx, model, hints, mimeTypes, uploadIDs, traceID)
-	if err != nil {
-		return "", "", err
+	type requirementResult struct {
+		tokens chatRequirementTokens
+		err    error
+	}
+	type conduitResult struct {
+		token string
+		err   error
+	}
+	requirementCh := make(chan requirementResult, 1)
+	conduitCh := make(chan conduitResult, 1)
+	go func() {
+		tokens, err := u.chatRequirements(ctx)
+		requirementCh <- requirementResult{tokens: tokens, err: err}
+	}()
+	go func() {
+		token, err := u.prepareConversation(ctx, model, hints, mimeTypes, uploadIDs, traceID)
+		conduitCh <- conduitResult{token: token, err: err}
+	}()
+	requirements := <-requirementCh
+	prepared := <-conduitCh
+	if requirements.err != nil {
+		return "", "", requirements.err
+	}
+	if prepared.err != nil {
+		return "", "", prepared.err
 	}
 	headers := map[string]string{"Accept": "text/event-stream", "X-OAI-Turn-Trace-Id": traceID, "X-OAI-MCP-Form-Version": "2"}
-	if conduit != "" {
-		headers["X-Conduit-Token"] = conduit
+	if requirements.tokens.token != "" {
+		headers["OpenAI-Sentinel-Chat-Requirements-Token"] = requirements.tokens.token
+	}
+	if requirements.tokens.proof != "" {
+		headers["OpenAI-Sentinel-Proof-Token"] = requirements.tokens.proof
+	}
+	if requirements.tokens.turnstile != "" {
+		headers["OpenAI-Sentinel-Turnstile-Token"] = requirements.tokens.turnstile
+	}
+	if prepared.token != "" {
+		headers["X-Conduit-Token"] = prepared.token
 	}
 	response, err := u.request(ctx, http.MethodPost, "/backend-api/f/conversation", payload, headers)
 	if err != nil {
@@ -574,24 +605,24 @@ func (u *OpenAIBackendAPI) GenerateImage(ctx context.Context, prompt string, mod
 	return data, conversationID, err
 }
 
-func (u *OpenAIBackendAPI) chatRequirements(ctx context.Context) error {
+func (u *OpenAIBackendAPI) chatRequirements(ctx context.Context) (chatRequirementTokens, error) {
 	pow := POW{}
 	pToken := pow.BuildPToken(upstreamUserAgent, scriptSources, u.version)
 	response, err := u.requestRetry(ctx, http.MethodPost, "/backend-api/sentinel/chat-requirements/prepare", map[string]string{"p": pToken}, nil)
 	if err != nil {
-		return err
+		return chatRequirementTokens{}, err
 	}
 	var prepare map[string]any
 	if err := json.NewDecoder(response.Body).Decode(&prepare); err != nil {
 		response.Body.Close()
-		return err
+		return chatRequirementTokens{}, err
 	}
 	response.Body.Close()
 	proof, turnstile := "", ""
 	if value, ok := prepare["proofofwork"].(map[string]any); ok && value["required"] == true {
 		proof, err = pow.BuildProofToken(fmt.Sprint(value["seed"]), fmt.Sprint(value["difficulty"]), upstreamUserAgent, scriptSources, u.version)
 		if err != nil {
-			return err
+			return chatRequirementTokens{}, err
 		}
 	}
 	if value, ok := prepare["turnstile"].(map[string]any); ok && value["required"] == true {
@@ -599,20 +630,19 @@ func (u *OpenAIBackendAPI) chatRequirements(ctx context.Context) error {
 	}
 	response, err = u.requestRetry(ctx, http.MethodPost, "/backend-api/sentinel/chat-requirements/finalize", map[string]any{"prepare_token": prepare["prepare_token"], "proof_token": proof, "turnstile_token": turnstile}, nil)
 	if err != nil {
-		return err
+		return chatRequirementTokens{}, err
 	}
 	var result map[string]any
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		response.Body.Close()
-		return err
+		return chatRequirementTokens{}, err
 	}
 	response.Body.Close()
 	token, _ := result["token"].(string)
 	if token == "" {
-		return fmt.Errorf("missing chat requirements token: %v", result)
+		return chatRequirementTokens{}, fmt.Errorf("missing chat requirements token: %v", result)
 	}
-	u.sentinel, u.proof, u.turnstile = token, proof, turnstile
-	return nil
+	return chatRequirementTokens{token: token, proof: proof, turnstile: turnstile}, nil
 }
 
 func (u *OpenAIBackendAPI) bootstrap(ctx context.Context) error {
@@ -787,15 +817,6 @@ func (u *OpenAIBackendAPI) applyHeaders(req *http.Request, path string, targetPa
 	if targetPath {
 		req.Header.Set("X-OpenAI-Target-Path", strings.Split(path, "?")[0])
 		req.Header.Set("X-OpenAI-Target-Route", strings.Split(path, "?")[0])
-	}
-	if u.sentinel != "" {
-		req.Header.Set("OpenAI-Sentinel-Chat-Requirements-Token", u.sentinel)
-	}
-	if u.proof != "" {
-		req.Header.Set("OpenAI-Sentinel-Proof-Token", u.proof)
-	}
-	if u.turnstile != "" {
-		req.Header.Set("OpenAI-Sentinel-Turnstile-Token", u.turnstile)
 	}
 }
 

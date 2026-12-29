@@ -68,7 +68,7 @@ func (h *AIHandler) chat(c *gin.Context) {
 	functionTools := hasFunctionTools(body["tools"])
 	messages = h.service.PrepareMessages(messages)
 	messages = protocol.WithToolPrompt(messages, body["tools"], body["tool_choice"])
-	stream, _ := body["stream"].(bool)
+	stream := streamRequested(body["stream"])
 	effort := thinkingEffort(body)
 	search := protocol.WebSearchRequested(body) && !protocol.HasUnsupportedTools(body["tools"], map[string]bool{"web_search": true, "web_search_preview": true, "web_search_preview_2025_03_11": true})
 	if search && protocol.SearchQuery(messages) == "" {
@@ -111,33 +111,18 @@ func (h *AIHandler) chat(c *gin.Context) {
 	}
 	cacheKey := h.service.ProtocolCacheKey("chat.completions", body, messages, stream)
 	if stream {
-		var cached []gin.H
-		if !search && h.service.CachedProtocol(cacheKey, true, &cached) {
-			startSSE(c)
-			for _, event := range cached {
-				writeSSE(c, event)
-			}
-			c.Writer.WriteString("data: [DONE]\n\n")
-			c.Writer.Flush()
-			callLog.Save("命中缓存", "success", nil)
-			return
-		}
 		id, created := service.NewID("chatcmpl-"), time.Now().Unix()
 		startSSE(c)
-		events := []gin.H{}
 		emit := func(event gin.H) {
-			events = append(events, event)
 			writeSSE(c, event)
 		}
 		emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]string{"role": "assistant"}, "finish_reason": nil}}})
 		output := strings.Builder{}
-		success := true
 		if functionTools {
 			text, err := h.service.Text(c.Request.Context(), model, messages, effort, search, nil, callLog)
 			output.WriteString(text)
 			calls := protocol.ParseToolCalls(text)
 			if err != nil {
-				success = false
 				emit(gin.H{"error": gin.H{"message": err.Error(), "type": "upstream_error"}})
 			} else {
 				delta := gin.H{"content": protocol.VisibleToolText(text)}
@@ -158,7 +143,6 @@ func (h *AIHandler) chat(c *gin.Context) {
 				return nil
 			}, callLog)
 			if err != nil {
-				success = false
 				emit(gin.H{"error": gin.H{"message": err.Error(), "type": "upstream_error"}})
 			} else {
 				emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
@@ -166,9 +150,6 @@ func (h *AIHandler) chat(c *gin.Context) {
 		}
 		if includeUsage {
 			emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{}, "usage": service.CompletionUsage(messages, output.String(), model)})
-		}
-		if success && !search {
-			h.service.StoreProtocol(cacheKey, true, events)
 		}
 		c.Writer.WriteString("data: [DONE]\n\n")
 		c.Writer.Flush()
@@ -236,7 +217,7 @@ func (h *AIHandler) responses(c *gin.Context) {
 	functionTools := hasFunctionTools(body["tools"])
 	messages = h.service.PrepareMessages(messages)
 	messages = protocol.WithToolPrompt(messages, body["tools"], body["tool_choice"])
-	stream, _ := body["stream"].(bool)
+	stream := streamRequested(body["stream"])
 	search := protocol.ResponseSearchRequested(body) && !protocol.HasUnsupportedTools(body["tools"], map[string]bool{"function": true, "image_generation": true, "web_search": true, "web_search_preview": true, "web_search_preview_2025_03_11": true})
 	if search {
 		functionTools = false
@@ -277,25 +258,10 @@ func (h *AIHandler) responses(c *gin.Context) {
 	}
 	cacheKey := h.service.ProtocolCacheKey("responses", body, messages, stream)
 	if stream {
-		if !search {
-			var cached []gin.H
-			if h.service.CachedProtocol(cacheKey, true, &cached) {
-				startSSE(c)
-				for _, event := range cached {
-					writeSSE(c, event)
-				}
-				c.Writer.WriteString("data: [DONE]\n\n")
-				c.Writer.Flush()
-				callLog.Save("命中缓存", "success", nil)
-				return
-			}
-		}
 		id, created := service.NewID("resp_"), time.Now().Unix()
 		itemID := service.NewID("msg_")
 		startSSE(c)
-		events := []gin.H{}
 		emit := func(event gin.H) {
-			events = append(events, event)
 			writeSSE(c, event)
 		}
 		emit(responseCreated(id, model, created))
@@ -357,9 +323,6 @@ func (h *AIHandler) responses(c *gin.Context) {
 				response = completedResponse(id, model, created, []any{item}, responseUsage(messages, text.String(), model), false)
 			}
 			emit(gin.H{"type": "response.completed", "response": response})
-			if !search {
-				h.service.StoreProtocol(cacheKey, true, events)
-			}
 		}
 		c.Writer.WriteString("data: [DONE]\n\n")
 		c.Writer.Flush()
@@ -406,7 +369,7 @@ func (h *AIHandler) messages(c *gin.Context) {
 	}
 	messages = h.service.PrepareMessages(messages)
 	messages = protocol.WithToolPrompt(messages, body["tools"], body["tool_choice"])
-	stream, _ := body["stream"].(bool)
+	stream := streamRequested(body["stream"])
 	id := service.NewID("msg_")
 	requestData, _ := json.Marshal(messages)
 	callLog := h.logs.NewCallLog(identity(c), c.Request.URL.Path, model, "Messages", string(requestData), time.Now())
@@ -642,7 +605,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 		id := int64(value)
 		result.TurnID = &id
 	}
-	result.Stream, _ = body["stream"].(bool)
+	result.Stream = streamRequested(body["stream"])
 	for _, key := range []string{"images", "image", "image_url"} {
 		for _, reference := range imageReferences(body[key]) {
 			image, err := decodeImageForContext(c, reference, resolver)
@@ -727,12 +690,25 @@ func responseUsage(messages []map[string]any, text string, model string) map[str
 }
 func startSSE(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
+	c.Header("Cache-Control", "no-cache, no-transform")
 	c.Header("X-Accel-Buffering", "no")
 	c.Status(http.StatusOK)
 	c.Writer.WriteString(": stream-open\n\n")
 	c.Writer.Flush()
 }
+
+func streamRequested(value any) bool {
+	switch item := value.(type) {
+	case bool:
+		return item
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(item))
+		return err == nil && parsed
+	default:
+		return false
+	}
+}
+
 func writeSSE(c *gin.Context, value any) {
 	data, _ := json.Marshal(value)
 	c.Writer.WriteString("data: " + string(data) + "\n\n")
