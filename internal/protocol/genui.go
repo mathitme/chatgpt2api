@@ -80,7 +80,7 @@ func (s *GenUISanitizer) Flush() string {
 func (s *GenUISanitizer) drain(eof bool) string {
 	var out strings.Builder
 	for len(s.buf) > 0 {
-		if s.pendingSpace != "" && s.buf[0] != '\ue200' {
+		if s.pendingSpace != "" && !strings.HasPrefix(s.buf, "\ue200") {
 			if hasPunctuationPrefix(s.buf) {
 				s.pendingSpace = ""
 			} else {
@@ -131,7 +131,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			continue
 		}
 
-		if index := strings.IndexByte(s.buf, '\ue200'); index >= 0 {
+		if index := strings.Index(s.buf, "\ue200"); index >= 0 {
 			if index > 0 {
 				prefix := s.buf[:index]
 				trimmed := strings.TrimRightFunc(prefix, unicode.IsSpace)
@@ -139,7 +139,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 				s.pendingSpace += prefix[len(trimmed):]
 				s.buf = s.buf[index:]
 			}
-			end := strings.IndexByte(s.buf[1:], '\ue201')
+			end := strings.Index(s.buf[1:], "\ue201")
 			if end < 0 {
 				if eof {
 					s.buf = ""
@@ -271,7 +271,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 
 		// Bare entity payloads occasionally arrive after the PUA wrapper was
 		// stripped by the upstream. Replace only the narrow known signature.
-		if s.buf[0] == '[' {
+		if strings.HasPrefix(s.buf, "[") {
 			if s.buf == "[" && !eof {
 				break
 			}
