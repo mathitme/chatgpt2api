@@ -88,6 +88,18 @@ query="Chinese commercial bank modern building financial district" aspectRatio="
 	}
 }
 
+func TestGenUIDirectiveRecognition(t *testing.T) {
+	for _, value := range []string{
+		`{@body const [horizon,setHorizon] = DIL.useState("3—12个月")}`,
+		`{#each [{name:"甲"},{name:"乙"}] as x, i}`,
+	} {
+		end, directive, complete := genUIDirectiveEnd(value)
+		if !directive || !complete || end != len(value) {
+			t.Errorf("genUIDirectiveEnd(%q) = (%d, %t, %t)", value, end, directive, complete)
+		}
+	}
+}
+
 func TestStreamedMalformedMixedCaseGenUIControls(t *testing.T) {
 	chunks := []string{
 		`前文 {@bo`, `dy const [horizon,setHorizon] = DIL.useState("3—12个月")}<radio`,

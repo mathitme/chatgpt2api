@@ -157,7 +157,8 @@ func (s *GenUISanitizer) drain(eof bool) string {
 				s.pendingSpace += prefix[len(trimmed):]
 				s.buf = s.buf[index:]
 			}
-			end := strings.Index(s.buf[1:], "\ue201")
+			payloadStart := len("\ue200")
+			end := strings.Index(s.buf[payloadStart:], "\ue201")
 			if end < 0 {
 				if eof {
 					s.buf = ""
@@ -166,9 +167,9 @@ func (s *GenUISanitizer) drain(eof bool) string {
 				}
 				continue
 			}
-			end++
-			label := genUIPayloadText(s.buf[1:end])
-			remainder := s.buf[end+1:]
+			end += payloadStart
+			label := genUIPayloadText(s.buf[payloadStart:end])
+			remainder := s.buf[end+len("\ue201"):]
 			if label == "" && len(remainder) == 0 && !eof {
 				break
 			} else if label == "" && hasPunctuationPrefix(remainder) {
@@ -197,9 +198,10 @@ func (s *GenUISanitizer) drain(eof bool) string {
 					continue
 				}
 				if eof || len(s.buf) > genUIMaxHold {
-					// A known GenUI tag that never closes is private frontend
-					// syntax, not user prose. Do not leak the partial tag or its
-					// JavaScript attributes at end of stream.
+					// Match the Python sanitizer's fail-open behavior for an
+					// incomplete tag. A dangling comparison such as <Ce^{... is
+					// ordinary prose/math and must survive the final flush.
+					out.WriteString(s.buf)
 					s.buf = ""
 				} else {
 					break
