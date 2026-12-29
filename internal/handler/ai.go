@@ -81,6 +81,7 @@ func (h *AIHandler) chat(c *gin.Context) {
 	}
 	requestData, _ := json.Marshal(messages)
 	callLog := h.logs.NewCallLog(identity(c), c.Request.URL.Path, model, "文本生成", string(requestData), time.Now())
+	callLog.Add("响应传输模式", map[string]any{"stream": stream})
 	if h.service.IsImageModel(model) || imageModalityRequested(body["modalities"]) {
 		id, created := service.NewID("chatcmpl-"), time.Now().Unix()
 		request := imageRequestFromMessages(messages, model, body, requestBaseURL(c))
@@ -228,6 +229,7 @@ func (h *AIHandler) responses(c *gin.Context) {
 	}
 	requestData, _ := json.Marshal(messages)
 	callLog := h.logs.NewCallLog(identity(c), c.Request.URL.Path, model, "Responses", string(requestData), time.Now())
+	callLog.Add("响应传输模式", map[string]any{"stream": stream})
 	if imageGenerationRequested(body["tools"]) {
 		id, created := service.NewID("resp_"), time.Now().Unix()
 		request := imageRequestFromMessages(messages, model, body, requestBaseURL(c))
@@ -373,6 +375,7 @@ func (h *AIHandler) messages(c *gin.Context) {
 	id := service.NewID("msg_")
 	requestData, _ := json.Marshal(messages)
 	callLog := h.logs.NewCallLog(identity(c), c.Request.URL.Path, model, "Messages", string(requestData), time.Now())
+	callLog.Add("响应传输模式", map[string]any{"stream": stream})
 	if stream {
 		startSSE(c)
 		writeAnthropic(c, "message_start", gin.H{"type": "message_start", "message": gin.H{"id": id, "type": "message", "role": "assistant", "content": []any{}, "model": model, "stop_reason": nil, "usage": gin.H{"input_tokens": service.CountMessageTokens(messages, model), "output_tokens": 0}}})

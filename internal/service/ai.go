@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/basketikun/chatgpt2api/internal/config"
 	"github.com/basketikun/chatgpt2api/internal/protocol"
@@ -146,6 +147,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				}
 			}
 			cleaned := sanitizer.Feed(value)
+			cleaned = dedupeVisibleDelta(output.String(), cleaned)
 			if cleaned != "" {
 				emitted = true
 				output.WriteString(cleaned)
@@ -157,6 +159,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		})
 		if err == nil {
 			if tail := sanitizer.Flush(); tail != "" {
+				tail = dedupeVisibleDelta(output.String(), tail)
 				output.WriteString(tail)
 				if delta != nil {
 					if err := delta(tail); err != nil {
@@ -191,6 +194,34 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		callLog.Save("调用完成", "success", map[string]any{"account_email": email, "conversation_id": conversationID})
 	}
 	return output.String(), err
+}
+
+// dedupeVisibleDelta protects downstream SSE clients from an upstream stream
+// that mixes append patches with overlapping snapshots. ChatGPT occasionally
+// repeats the tail of the previous snapshot when it switches from a patch to a
+// complete message. OpenAI clients append every delta they receive, so sending
+// that overlap produces text such as "...最近几周的最近几周的表现...".
+//
+// Only a meaningful UTF-8 overlap is removed. Short overlaps are left alone so
+// ordinary prose that happens to repeat a character at a chunk boundary keeps
+// its original meaning.
+func dedupeVisibleDelta(already, delta string) string {
+	if already == "" || delta == "" {
+		return delta
+	}
+	max := len(already)
+	if len(delta) < max {
+		max = len(delta)
+	}
+	for overlap := max; overlap >= 12; overlap-- {
+		if !utf8.ValidString(already[len(already)-overlap:]) || !utf8.ValidString(delta[:overlap]) {
+			continue
+		}
+		if already[len(already)-overlap:] == delta[:overlap] {
+			return delta[overlap:]
+		}
+	}
+	return delta
 }
 
 func (s *AIService) PrepareMessages(messages []map[string]any) []map[string]any {

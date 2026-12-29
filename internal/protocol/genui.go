@@ -29,8 +29,10 @@ const genUIMaxExpansion = 128_000
 const genUIMaxExpandedLists = 16
 
 var (
-	genUIAttributePattern = regexp.MustCompile(`([A-Za-z_:][-\w:.]*)\s*=\s*["']([^"']*)["']`)
-	genUIEntityTypes      = map[string]bool{
+	genUIAttributePattern       = regexp.MustCompile(`([A-Za-z_:][-\w:.]*)\s*=\s*["']([^"']*)["']`)
+	genUIAttributePrefixPattern = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*$`)
+	genUIAttributeLinePattern   = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*(?:/>|\})\s*$`)
+	genUIEntityTypes            = map[string]bool{
 		"people": true, "company": true, "stock": true, "software": true,
 		"database": true, "book": true, "product": true, "brand": true,
 		"journal": true, "organization": true, "academic_paper": true,
@@ -80,6 +82,22 @@ func (s *GenUISanitizer) Flush() string {
 func (s *GenUISanitizer) drain(eof bool) string {
 	var out strings.Builder
 	for len(s.buf) > 0 {
+		lineEnd := strings.IndexByte(s.buf, '\n')
+		line := s.buf
+		if lineEnd >= 0 {
+			line = s.buf[:lineEnd]
+		}
+		if !eof && lineEnd < 0 && !s.inFence && !s.inCode && genUIAttributePrefixPattern.MatchString(line) {
+			break
+		}
+		if !s.inFence && !s.inCode && (lineEnd >= 0 || eof) && genUIAttributeLinePattern.MatchString(line) && strings.ContainsAny(line, "=/>}") {
+			if lineEnd >= 0 {
+				s.buf = s.buf[lineEnd+1:]
+			} else {
+				s.buf = ""
+			}
+			continue
+		}
 		if s.pendingSpace != "" && !strings.HasPrefix(s.buf, "\ue200") {
 			if hasPunctuationPrefix(s.buf) {
 				s.pendingSpace = ""
@@ -171,8 +189,17 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			}
 			end, name, closeTag, dil, complete := genUITagEnd(s.buf)
 			if dil && !complete {
+				if newline := strings.IndexByte(s.buf, '\n'); newline >= 0 {
+					// Broken component attributes are often followed by the
+					// actual answer on the next line. Drop only the malformed
+					// frontend line and resume with that answer.
+					s.buf = s.buf[newline+1:]
+					continue
+				}
 				if eof || len(s.buf) > genUIMaxHold {
-					out.WriteString(s.buf)
+					// A known GenUI tag that never closes is private frontend
+					// syntax, not user prose. Do not leak the partial tag or its
+					// JavaScript attributes at end of stream.
 					s.buf = ""
 				} else {
 					break
@@ -372,7 +399,7 @@ func genUITagEnd(text string) (end int, name string, closeTag, dil, complete boo
 	}
 	rawName := text[start:position]
 	name = strings.ToLower(rawName)
-	dil = genUITags[name] || strings.Contains(rawName, "-") || (len(rawName) > 1 && rawName[0] >= 'A' && rawName[0] <= 'Z' && rawName != strings.ToUpper(rawName))
+	dil = genUITags[name] || strings.Contains(rawName, "-") || (len(rawName) > 1 && rawName[0] >= 'A' && rawName[0] <= 'Z' && rawName != strings.ToUpper(rawName)) || genUIMixedCaseName(rawName)
 	if !dil {
 		for tag := range genUITags {
 			if strings.HasPrefix(tag, name) {
@@ -396,7 +423,10 @@ func genUITagEnd(text string) (end int, name string, closeTag, dil, complete boo
 		if ch == '\'' || ch == '"' {
 			quote = ch
 		} else if ch == '\n' && depth == 0 {
-			return 0, name, closeTag, false, false
+			// A known component with a broken attribute list is still
+			// frontend markup. Mark it as DIL so the caller drops it instead
+			// of exposing the remainder of the JavaScript expression.
+			return 0, name, closeTag, dil, false
 		} else if ch == '{' || ch == '(' || ch == '[' {
 			depth++
 		} else if ch == '}' || ch == ')' || ch == ']' {
@@ -411,6 +441,18 @@ func genUITagEnd(text string) (end int, name string, closeTag, dil, complete boo
 		return 0, name, closeTag, true, false
 	}
 	return 0, name, closeTag, true, false
+}
+
+func genUIMixedCaseName(name string) bool {
+	if len(name) < 3 {
+		return false
+	}
+	for index := 1; index < len(name); index++ {
+		if name[index] >= 'A' && name[index] <= 'Z' {
+			return true
+		}
+	}
+	return false
 }
 
 func genUITagText(raw, name string) string {

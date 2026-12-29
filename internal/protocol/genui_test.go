@@ -1,6 +1,9 @@
 package protocol
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSanitizeHistoricalGenUIReply(t *testing.T) {
 	text := `<box gap={2} align="center"> <box border radius="lg" padding={3} width="100%" align="center" gap={1}> <title size="lg">整个表示空间 \(V\)</title> <text color="secondary" size="sm">群的所有变换都作用在这个空间上</text> <box background="#DCEAFE" radius="md" padding={3} width="85%" align="center" theme="light" gap={1}> <title color="#174EA6" size="md">不变子空间 \(W\)</title> <text color="secondary" size="sm">单独拿出来，仍然是一个表示</text> </box> <text color="secondary" size="sm">\(W\) 是 \(V\) 的真子空间</text> </box> </box> ## 2. 可约…`
@@ -58,5 +61,52 @@ func TestGenUISanitizerPreservesMathAndPlainBraces(t *testing.T) {
 	text := `$X<Y$ and {name} and {x.y} plus <Ce^{-\alpha n}`
 	if got := SanitizeText(text); got != text {
 		t.Fatalf("ordinary math/prose changed: %q", got)
+	}
+}
+
+func TestSanitizeMalformedMixedCaseGenUIControls(t *testing.T) {
+	text := `{@body const [horizon,setHorizon] = DIL.useState("3—12个月")}
+{@body const [position,setPosition] = DIL.useState("目前有仓位，约五成")}
+<radioHorizon] = DIL.useState("3—12个月")}
+<radioGroup direction="col" value={horizon} onChange={setHorizon}>
+短线，几天到几周
+中线，3—12个月
+长线，1年以上
+</radioGroup>
+query="Chinese commercial bank modern building financial district" aspectRatio="1:1" maxWidth="104px"/>
+后续正文`
+	got := SanitizeText(text)
+	for _, want := range []string{"短线，几天到几周", "中线，3—12个月", "长线，1年以上", "后续正文"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("sanitized output %q is missing %q", got, want)
+		}
+	}
+	for _, leaked := range []string{"DIL.useState", "radioHorizon", "radioGroup", "query=", "aspectRatio", "maxWidth"} {
+		if strings.Contains(got, leaked) {
+			t.Errorf("sanitized output leaked %q: %q", leaked, got)
+		}
+	}
+}
+
+func TestStreamedMalformedMixedCaseGenUIControls(t *testing.T) {
+	chunks := []string{
+		`前文 {@bo`, `dy const [horizon,setHorizon] = DIL.useState("3—12个月")}<radio`,
+		`Group direction="col" value={horizon} onChange={setHorizon}>`,
+		"\n短线，几天到几周\n中线，3—12个月\n长线，1年以上\n</radioGroup>\n",
+		`query="bank building" aspectRatio="1:1" maxWidth="104px"/>`, "\n后续正文",
+	}
+	sanitizer := NewGenUISanitizer()
+	var got strings.Builder
+	for _, chunk := range chunks {
+		got.WriteString(sanitizer.Feed(chunk))
+	}
+	got.WriteString(sanitizer.Flush())
+	for _, leaked := range []string{"DIL.useState", "radioGroup", "query=", "aspectRatio", "maxWidth"} {
+		if strings.Contains(got.String(), leaked) {
+			t.Errorf("streamed sanitizer leaked %q: %q", leaked, got.String())
+		}
+	}
+	if !strings.Contains(got.String(), "后续正文") {
+		t.Fatalf("streamed sanitizer lost following prose: %q", got.String())
 	}
 }
