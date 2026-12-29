@@ -127,11 +127,22 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			}
 			break
 		}
-		if index := strings.IndexByte(s.buf, '`'); index >= 0 {
-			if index > 0 {
-				out.WriteString(s.buf[:index])
-				s.buf = s.buf[index:]
+		// Process markup in source order. Searching for PUA, tags, directives,
+		// and code fences in separate passes can jump over an earlier token
+		// (for example a `{#each ...}` before a later `<button>`), leaking the
+		// directive as plain output. PUA keeps its own whitespace handling.
+		nextIndex, nextMarker := len(s.buf), ""
+		for _, marker := range []string{"\ue200", "`", "<", "{"} {
+			if index := strings.Index(s.buf, marker); index >= 0 && index < nextIndex {
+				nextIndex, nextMarker = index, marker
 			}
+		}
+		if nextIndex > 0 && nextIndex < len(s.buf) && nextMarker != "\ue200" {
+			out.WriteString(s.buf[:nextIndex])
+			s.buf = s.buf[nextIndex:]
+			continue
+		}
+		if strings.HasPrefix(s.buf, "`") {
 			run := 1
 			for run < len(s.buf) && s.buf[run] == '`' {
 				run++
@@ -149,7 +160,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			continue
 		}
 
-		if index := strings.Index(s.buf, "\ue200"); index >= 0 {
+		if index := strings.Index(s.buf, "\ue200"); index >= 0 && (index == 0 || nextMarker == "\ue200") {
 			if index > 0 {
 				prefix := s.buf[:index]
 				trimmed := strings.TrimRightFunc(prefix, unicode.IsSpace)
@@ -183,11 +194,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			continue
 		}
 
-		if index := strings.IndexByte(s.buf, '<'); index >= 0 {
-			if index > 0 {
-				out.WriteString(s.buf[:index])
-				s.buf = s.buf[index:]
-			}
+		if strings.HasPrefix(s.buf, "<") {
 			end, name, closeTag, dil, complete := genUITagEnd(s.buf)
 			if dil && !complete {
 				if newline := strings.IndexByte(s.buf, '\n'); newline >= 0 {
@@ -227,11 +234,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			continue
 		}
 
-		if index := strings.IndexByte(s.buf, '{'); index >= 0 {
-			if index > 0 {
-				out.WriteString(s.buf[:index])
-				s.buf = s.buf[index:]
-			}
+		if strings.HasPrefix(s.buf, "{") {
 			end, directive, complete := genUIDirectiveEnd(s.buf)
 			if directive && !complete {
 				if eof || len(s.buf) > genUIMaxHold {
