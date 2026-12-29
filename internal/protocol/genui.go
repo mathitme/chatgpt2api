@@ -605,7 +605,7 @@ func eachBlockEnd(text string, bodyStart int) int {
 		if !complete {
 			return 0
 		}
-		if text[start+match[2]] == '#' {
+		if text[bodyStart+match[2]] == '#' {
 			depth++
 		} else {
 			depth--
