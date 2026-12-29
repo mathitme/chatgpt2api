@@ -112,9 +112,20 @@ func (s *GenUISanitizer) drain(eof bool) string {
 				marker = "```"
 			}
 			if index := strings.Index(s.buf, marker); index >= 0 {
-				out.WriteString(s.buf[:index+len(marker)])
-				s.buf = s.buf[index+len(marker):]
-				s.inFence, s.inCode = false, false
+				run := 1
+				for index+run < len(s.buf) && s.buf[index+run] == '`' {
+					run++
+				}
+				out.WriteString(s.buf[:index+run])
+				s.buf = s.buf[index+run:]
+				if s.inFence || run < 3 {
+					s.inFence, s.inCode = false, false
+				} else {
+					// A triple-backtick fence can follow an unclosed inline
+					// code span in malformed output. Preserve it and enter fence
+					// mode so tags inside the fenced block stay literal.
+					s.inFence, s.inCode = true, false
+				}
 				continue
 			}
 			keep := len(marker) - 1
