@@ -206,6 +206,14 @@ func StripSearchCitationReferences(text string) string {
 	return text
 }
 
+func SplitSearchCitationReference(text string) (string, string, string, bool) {
+	match := searchReferenceLinkPattern.FindStringIndex(text)
+	if match == nil {
+		return text, "", "", false
+	}
+	return text[:match[0]], text[match[0]:match[1]], text[match[1]:], true
+}
+
 func SearchCitationDefinitionBlock(sources []SearchSource, raw string) string {
 	byReference := make(map[string]SearchSource, len(sources))
 	for _, source := range sources {

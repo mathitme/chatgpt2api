@@ -125,6 +125,13 @@ func TestSearchCitationDefinitions(t *testing.T) {
 	}
 }
 
+func TestSplitSearchCitationReference(t *testing.T) {
+	prefix, reference, suffix, ok := SplitSearchCitationReference("前文 [标题][turn0search0] 后文")
+	if !ok || prefix != "前文 " || reference != "[标题][turn0search0]" || suffix != " 后文" {
+		t.Fatalf("split citation = %q / %q / %q / %v", prefix, reference, suffix, ok)
+	}
+}
+
 func TestSearchCitationDefinitionsOnlyUseReferencedSources(t *testing.T) {
 	sources := []SearchSource{
 		{Reference: "turn0search1", Title: "Official release", URL: "https://example.com/release"},
