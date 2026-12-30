@@ -136,6 +136,17 @@ func TestGenUISanitizerPreservesMathAndPlainBraces(t *testing.T) {
 	}
 }
 
+func TestGenUISanitizerDropsIncompleteKnownComponent(t *testing.T) {
+	for text, want := range map[string]string{
+		"正文 <Link ref=\"turn0search0\" title=\"来源":       "正文 ",
+		"正文 <Link ref=\"turn0search0\" title=\"来源\n后续正文": "正文 后续正文",
+	} {
+		if got := SanitizeText(text); got != want {
+			t.Fatalf("incomplete component = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestSanitizeMalformedMixedCaseGenUIControls(t *testing.T) {
 	text := `{@body const [horizon,setHorizon] = DIL.useState("3—12个月")}
 {@body const [position,setPosition] = DIL.useState("目前有仓位，约五成")}

@@ -265,11 +265,15 @@ func (s *GenUISanitizer) drain(eof bool) string {
 					continue
 				}
 				if eof || len(s.buf) > genUIMaxHold {
-					// Match the Python sanitizer's fail-open behavior for an
-					// incomplete tag. A dangling comparison such as <Ce^{... is
-					// ordinary prose/math and must survive the final flush.
-					out.WriteString(s.buf)
-					s.buf = ""
+					// Drop an incomplete known component at EOF. Keep an ordinary
+					// mathematical comparison such as <Ce^{...}, which is not a
+					// frontend component despite looking like a mixed-case tag.
+					if genUITags[name] || strings.Contains(name, "-") || strings.HasPrefix("box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint", name) {
+						s.buf = ""
+					} else {
+						out.WriteString(s.buf)
+						s.buf = ""
+					}
 				} else {
 					break
 				}

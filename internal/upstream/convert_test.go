@@ -68,6 +68,14 @@ func TestConversationSnapshotDeltaDoesNotReplayRebuiltAnswer(t *testing.T) {
 	}
 }
 
+func TestConversationSnapshotDeltaContinuesAfterRepeatedHeading(t *testing.T) {
+	current := "# 标题：完整回答\n\n开头已经输出的正文。"
+	next := "# 标题：完整 # 标题：完整回答\n\n## 新的章节\n\n后续正文。"
+	if got, want := conversationSnapshotDelta(current, next), "\n\n## 新的章节\n\n后续正文。"; got != want {
+		t.Fatalf("rebuilt snapshot continuation = %q, want %q", got, want)
+	}
+}
+
 func TestReadConversationSSECapturesRawStreamWhenConfigured(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CHATGPT2API_UPSTREAM_SSE_CAPTURE_DIR", dir)

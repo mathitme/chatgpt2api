@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	_ "golang.org/x/image/bmp"
@@ -275,11 +276,58 @@ func conversationSnapshotDelta(current, next string) string {
 	if index := strings.Index(next, current); index >= 0 {
 		return next[index+len(current):]
 	}
-	// The upstream occasionally rebuilds the full message and revises an
-	// earlier word while continuing to append. The client cannot retract text
-	// already sent, so a non-prefix rewrite is state-only; appending it would
-	// replay most of the answer.
+	// A rebuilt snapshot can contain an already-rendered heading or paragraph
+	// after a new preface. Use the longest complete line shared with the old
+	// snapshot as an anchor and emit only what follows it. This keeps the new
+	// body while avoiding a second copy of the heading and opening paragraphs.
+	if delta := snapshotLineContinuation(current, next); delta != "" {
+		return delta
+	}
+	// A substantial rewrite cannot be represented safely as an append-only
+	// delta. Keep it as state and wait for a later snapshot that extends it.
 	return ""
+}
+
+func snapshotLineContinuation(current, next string) string {
+	bestLength, bestEnd := 0, 0
+	currentLines := strings.Split(current, "\n")
+	nextLines := strings.Split(next, "\n")
+	nextOffset := 0
+	for _, candidate := range nextLines {
+		for _, line := range currentLines {
+			line = strings.TrimSpace(line)
+			if len(line) < 18 || !utf8.ValidString(line) || len(candidate) < 18 {
+				continue
+			}
+			if index := strings.LastIndex(candidate, line); index >= 0 {
+				if len(line) > bestLength {
+					bestLength = len(line)
+					bestEnd = nextOffset + index + len(line)
+				}
+				continue
+			}
+			prefix := 0
+			for prefix < len(line) && prefix < len(candidate) && line[prefix] == candidate[prefix] {
+				prefix++
+			}
+			suffix := 0
+			for suffix < len(line)-prefix && suffix < len(candidate)-prefix &&
+				line[len(line)-1-suffix] == candidate[len(candidate)-1-suffix] {
+				suffix++
+			}
+			matched := prefix + suffix
+			if matched < 18 || matched*2 < len(line) || matched <= bestLength {
+				continue
+			}
+			bestLength = matched
+			bestEnd = nextOffset + len(candidate)
+		}
+		nextOffset += len(candidate) + 1
+	}
+	if bestLength < 18 || bestEnd >= len(next) {
+		return ""
+	}
+	return next[bestEnd:]
 }
 
 func imageMetadata(data []byte) (int, int, string, error) {
@@ -348,10 +396,13 @@ func messageText(message map[string]any) string {
 func applyConversationTextPatch(event map[string]any, current string) string {
 	if event["p"] == "/message/content/parts/0" {
 		value, _ := event["v"].(string)
-		if event["o"] == "replace" {
+		switch event["o"] {
+		case "append":
+			return current + value
+		case "replace":
 			return value
 		}
-		return current + value
+		return current
 	}
 	if value, ok := event["v"].(string); ok && event["p"] == nil && event["o"] == nil {
 		return current + value
