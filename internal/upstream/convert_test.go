@@ -35,3 +35,17 @@ func TestReadConversationSSEIgnoresVisuallyHiddenFinalSnapshot(t *testing.T) {
 		t.Fatalf("got %q", output.String())
 	}
 }
+
+func TestConversationSnapshotDeltaDoesNotReplayRebuiltAnswer(t *testing.T) {
+	current := strings.Repeat("前面已经输出的完整正文，", 12)
+	next := current + "后续新增内容。"
+	if got := conversationSnapshotDelta(current, next); got != "后续新增内容。" {
+		t.Fatalf("append snapshot delta = %q", got)
+	}
+	if got := conversationSnapshotDelta(current, current[:len(current)-3]+"被重建的结尾"); got != "" {
+		t.Fatalf("rewritten snapshot delta = %q", got)
+	}
+	if got := conversationSnapshotDelta(current, current); got != "" {
+		t.Fatalf("duplicate snapshot delta = %q", got)
+	}
+}

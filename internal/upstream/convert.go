@@ -197,10 +197,7 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 		if text == current {
 			continue
 		}
-		next := text
-		if strings.HasPrefix(text, current) {
-			next = strings.TrimPrefix(text, current)
-		}
+		next := conversationSnapshotDelta(current, text)
 		current = text
 		if next != "" && delta != nil {
 			if err := delta(next); err != nil {
@@ -218,6 +215,28 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 		return conversationID, messageID, fmt.Errorf("ChatGPT SSE completed without assistant text: conversation_id=%s, events=%v, assistant_channels=%v, upstream_error=%s", defaultConversationID(conversationID), eventCounts, channels, defaultUpstreamError(upstreamError))
 	}
 	return conversationID, messageID, nil
+}
+
+// conversationSnapshotDelta converts the upstream's mixed append/snapshot
+// stream into append-only deltas. ChatGPT can resend a rebuilt answer with the
+// same message id after a tool or channel transition. Appending that snapshot
+// produces a second copy of the whole answer in clients that cannot replace
+// already-rendered text, so a substantial non-prefix rewrite is state-only.
+func conversationSnapshotDelta(current, next string) string {
+	if current == "" {
+		return next
+	}
+	if strings.HasPrefix(next, current) {
+		return strings.TrimPrefix(next, current)
+	}
+	if index := strings.Index(next, current); index >= 0 {
+		return next[index+len(current):]
+	}
+	// The upstream occasionally rebuilds the full message and revises an
+	// earlier word while continuing to append. The client cannot retract text
+	// already sent, so a non-prefix rewrite is state-only; appending it would
+	// replay most of the answer.
+	return ""
 }
 
 func imageMetadata(data []byte) (int, int, string, error) {
