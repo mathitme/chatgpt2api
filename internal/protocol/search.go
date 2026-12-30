@@ -284,7 +284,7 @@ func ExtractSearchSources(payload any) []SearchSource {
 // SearchSourceLinks formats metadata-backed sources as Markdown links so
 // streaming clients can render them even when the upstream text only has refs.
 func SearchSourceLinks(sources []SearchSource, text, raw string) string {
-	references := searchSourceReferencePattern.FindAllString(raw, -1)
+	references := searchSourceReferenceTokenPattern.FindAllString(raw, -1)
 	if len(references) > 0 {
 		byReference := map[string]SearchSource{}
 		for _, source := range sources {

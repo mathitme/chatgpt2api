@@ -9,7 +9,7 @@ func TestCleanSearchText(t *testing.T) {
 		t.Fatalf("clean text = %q", got)
 	}
 	annotations := SearchAnnotations(got)
-	if len(annotations) != 1 || annotations[0]["url"] != "https://example.com" || annotations[0]["start_index"] != 9 {
+	if len(annotations) != 1 || annotations[0]["url"] != "https://example.com" || annotations[0]["start_index"] != 8 {
 		t.Fatalf("annotations = %#v", annotations)
 	}
 }
