@@ -146,7 +146,12 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				next, visibleDelta := searchStreamVisibleDelta(raw, clean, value)
 				value = visibleDelta
 				clean = next
-				if searchTail != "" {
+				if delta != nil {
+					// Keep the body streaming while source metadata is fetched. The
+					// source list appended after completion supplies clickable URLs.
+					value = protocol.StripSearchCitationReferences(value)
+					searchTail = ""
+				} else if searchTail != "" {
 					searchTail += value
 					value = ""
 				} else {

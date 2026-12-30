@@ -189,13 +189,26 @@ func ResolveSearchCitationLinks(text string, sources []SearchSource) string {
 		}
 		link := cleanSearchURL(source.URL)
 		if link == "" {
-			return value
+			return "[" + match[1] + "]"
 		}
 		label := match[1]
 		if strings.TrimSpace(label) == "来源" && strings.TrimSpace(source.Title) != "" {
 			label = source.Title
 		}
 		return "[" + label + "](" + markdownSearchDestination(link) + ")"
+	})
+}
+
+// StripSearchCitationReferences keeps streamed answers flowing while source
+// metadata is fetched. The titled label remains visible; SearchSourceLinks
+// appends the corresponding clickable links after the response completes.
+func StripSearchCitationReferences(text string) string {
+	return searchReferenceLinkPattern.ReplaceAllStringFunc(text, func(value string) string {
+		match := searchReferenceLinkPattern.FindStringSubmatch(value)
+		if len(match) != 3 {
+			return value
+		}
+		return "[" + match[1] + "]"
 	})
 }
 

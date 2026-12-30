@@ -111,6 +111,13 @@ func TestResolveSearchCitationLinksUsesSourceTitleForGenericLabel(t *testing.T) 
 	}
 }
 
+func TestStripSearchCitationReferencesKeepsTitleStreaming(t *testing.T) {
+	got := StripSearchCitationReferences("事实 [来源][turn0search0]，详情 [官方公告][turn0search1]。")
+	if want := "事实 [来源]，详情 [官方公告]。"; got != want {
+		t.Fatalf("stripped citation refs = %q, want %q", got, want)
+	}
+}
+
 func TestSearchCitationDefinitionsOnlyUseReferencedSources(t *testing.T) {
 	sources := []SearchSource{
 		{Reference: "turn0search1", Title: "Official release", URL: "https://example.com/release"},
