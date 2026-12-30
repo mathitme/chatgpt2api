@@ -257,6 +257,15 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 						}
 					}
 				}
+				if delta != nil {
+					definitions := protocol.SearchCitationDefinitionBlock(sources, raw)
+					if definitions != "" {
+						output.WriteString(definitions)
+						if err := delta(definitions); err != nil {
+							return output.String(), err
+						}
+					}
+				}
 			}
 			s.accounts.MarkTextUsed(ctx, token)
 			if s.config.Account.RemoveConversation && conversationID != "" {

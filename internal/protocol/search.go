@@ -200,16 +200,41 @@ func ResolveSearchCitationLinks(text string, sources []SearchSource) string {
 }
 
 // StripSearchCitationReferences keeps streamed answers flowing while source
-// metadata is fetched. The titled label remains visible; SearchSourceLinks
-// appends the corresponding clickable links after the response completes.
+// metadata is fetched. Keep the reference form so a definition block appended
+// after completion can turn these labels into clickable links.
 func StripSearchCitationReferences(text string) string {
-	return searchReferenceLinkPattern.ReplaceAllStringFunc(text, func(value string) string {
-		match := searchReferenceLinkPattern.FindStringSubmatch(value)
-		if len(match) != 3 {
-			return value
+	return text
+}
+
+func SearchCitationDefinitionBlock(sources []SearchSource, raw string) string {
+	byReference := make(map[string]SearchSource, len(sources))
+	for _, source := range sources {
+		if source.Reference != "" {
+			byReference[strings.ToLower(source.Reference)] = source
 		}
-		return "[" + match[1] + "]"
-	})
+	}
+	lines := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, reference := range searchSourceReferenceTokenPattern.FindAllString(raw, -1) {
+		key := strings.ToLower(reference)
+		if seen[key] {
+			continue
+		}
+		source, ok := byReference[key]
+		if !ok {
+			continue
+		}
+		link := cleanSearchURL(source.URL)
+		if link == "" {
+			continue
+		}
+		lines = append(lines, "["+reference+"]: "+markdownSearchDestination(link))
+		seen[key] = true
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n\n" + strings.Join(lines, "\n")
 }
 
 // SplitSearchCitationTail returns the prefix before the first unresolved
