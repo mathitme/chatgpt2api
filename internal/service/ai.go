@@ -131,7 +131,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		client := chatgpt.NewOpenAIBackendAPI(token, account.Proxy, s.proxy, s.config).WithAccountID(account.AccountID)
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
-		raw, clean := "", ""
+		raw := ""
 		citationMode := false
 		searchTail := ""
 		var searchSources []protocol.SearchSource
@@ -168,9 +168,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			raw += value
 			if search || citationMode || protocol.HasSearchCitationMarker(raw) {
 				citationMode = true
-				next, visibleDelta := searchStreamVisibleDelta(raw, clean, value)
-				value = visibleDelta
-				clean = next
+				value = protocol.PreserveSearchCitationMarkers(value)
 				if delta != nil {
 					if pendingStreamCitation != "" {
 						pendingStreamCitation += value
