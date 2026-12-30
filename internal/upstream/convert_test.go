@@ -36,6 +36,22 @@ func TestReadConversationSSEIgnoresVisuallyHiddenFinalSnapshot(t *testing.T) {
 	}
 }
 
+func TestReadConversationSSEIgnoresPatchesAfterVisuallyHiddenFinalSnapshot(t *testing.T) {
+	stream := strings.Join([]string{
+		`data: {"v":{"message":{"id":"visible","author":{"role":"assistant"},"channel":"final","status":"in_progress","content":{"parts":["visible answer"]}}}}` + "\n\n",
+		`data: {"v":{"message":{"id":"hidden","author":{"role":"assistant"},"channel":"final","status":"finished_successfully","content":{"parts":["visible answer plus hidden rebuild"]},"metadata":{"is_visually_hidden_from_conversation":true}}}}` + "\n\n",
+		`data: {"p":"/message/content/parts/0","o":"append","v":" and a leaked hidden tail"}` + "\n\n",
+		"data: [DONE]\n\n",
+	}, "")
+	var output strings.Builder
+	if _, err := readConversationSSE(strings.NewReader(stream), func(value string) error { output.WriteString(value); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if output.String() != "visible answer" {
+		t.Fatalf("got %q", output.String())
+	}
+}
+
 func TestConversationSnapshotDeltaDoesNotReplayRebuiltAnswer(t *testing.T) {
 	current := strings.Repeat("前面已经输出的完整正文，", 12)
 	next := current + "后续新增内容。"

@@ -127,6 +127,7 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 	channels := map[string]bool{}
 	upstreamError := ""
 	started, createdSent := false, false
+	ignoreConversationPatches := false
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
@@ -171,6 +172,14 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 			}
 		}
 		text := current
+		if started && visuallyHiddenAssistantFinal(event) {
+			// The web client sometimes emits a hidden rebuilt final message after
+			// the visible answer. Subsequent events can be content patches for that
+			// hidden message and often omit the message metadata that identifies it.
+			// Once this marker appears, never treat anonymous patches as visible text.
+			ignoreConversationPatches = true
+			continue
+		}
 		message := assistantMessage(event)
 		if message != nil {
 			channels[fmt.Sprint(message["channel"])] = true
@@ -189,7 +198,7 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 			if value := messageText(message); value != "" {
 				text = value
 			}
-		} else if started {
+		} else if started && !ignoreConversationPatches {
 			text = applyConversationTextPatch(event, current)
 		} else {
 			continue
@@ -215,6 +224,25 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 		return conversationID, messageID, fmt.Errorf("ChatGPT SSE completed without assistant text: conversation_id=%s, events=%v, assistant_channels=%v, upstream_error=%s", defaultConversationID(conversationID), eventCounts, channels, defaultUpstreamError(upstreamError))
 	}
 	return conversationID, messageID, nil
+}
+
+func visuallyHiddenAssistantFinal(event map[string]any) bool {
+	candidates := []map[string]any{event}
+	if value, ok := event["v"].(map[string]any); ok {
+		candidates = append(candidates, value)
+	}
+	for _, candidate := range candidates {
+		message, _ := candidate["message"].(map[string]any)
+		author, _ := message["author"].(map[string]any)
+		metadata, _ := message["metadata"].(map[string]any)
+		recipient, _ := message["recipient"].(string)
+		channel, _ := message["channel"].(string)
+		if author["role"] == "assistant" && metadata["is_visually_hidden_from_conversation"] == true &&
+			(recipient == "" || recipient == "all") && (channel == "" || channel == "final") {
+			return true
+		}
+	}
+	return false
 }
 
 // conversationSnapshotDelta converts the upstream's mixed append/snapshot
