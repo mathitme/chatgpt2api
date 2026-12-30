@@ -300,7 +300,7 @@ func snapshotLineContinuation(current, next string) string {
 				continue
 			}
 			if index := strings.LastIndex(candidate, line); index >= 0 {
-				if len(line) > bestLength {
+				if len(line) >= bestLength {
 					bestLength = len(line)
 					bestEnd = nextOffset + index + len(line)
 				}
@@ -316,7 +316,7 @@ func snapshotLineContinuation(current, next string) string {
 				suffix++
 			}
 			matched := prefix + suffix
-			if matched < 18 || matched*2 < len(line) || matched <= bestLength {
+			if matched < 18 || matched*2 < len(line) || matched < bestLength {
 				continue
 			}
 			bestLength = matched
