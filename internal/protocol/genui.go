@@ -268,7 +268,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 					// Drop an incomplete known component at EOF. Keep an ordinary
 					// mathematical comparison such as <Ce^{...}, which is not a
 					// frontend component despite looking like a mixed-case tag.
-					if genUITags[name] || strings.Contains(name, "-") || strings.HasPrefix("box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint", name) {
+					if knownGenUITagPrefix(name) || strings.Contains(name, "-") {
 						s.buf = ""
 					} else {
 						out.WriteString(s.buf)
@@ -816,6 +816,18 @@ func genUIMixedCaseName(name string) bool {
 	}
 	for index := 1; index < len(name); index++ {
 		if name[index] >= 'A' && name[index] <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+func knownGenUITagPrefix(name string) bool {
+	if genUITags[name] {
+		return true
+	}
+	for tag := range genUITags {
+		if strings.HasPrefix(tag, name) || strings.HasPrefix(name, tag) {
 			return true
 		}
 	}
