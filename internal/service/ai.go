@@ -134,19 +134,9 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		raw, clean := "", ""
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
-		genUIMarkerWindow := ""
+		genUIDeduper.Enable(output.String())
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			raw += value
-			if !genUIDeduper.enabled {
-				markerScan := genUIMarkerWindow + value
-				if protocol.HasGenUIMarkup(markerScan) {
-					genUIDeduper.Enable(output.String())
-				} else if len(markerScan) > 128 {
-					genUIMarkerWindow = markerScan[len(markerScan)-128:]
-				} else {
-					genUIMarkerWindow = markerScan
-				}
-			}
 			if search {
 				next := protocol.PreserveSearchCitationMarkers(protocol.CleanSearchText(raw))
 				if !strings.HasPrefix(next, clean) {
@@ -162,7 +152,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			}
 			cleaned := sanitizer.Feed(value)
 			cleaned = dedupeVisibleDelta(output.String(), cleaned)
-			if genUIDeduper.enabled && !genUIDeduper.inFence && !strings.Contains(cleaned, "```") {
+			if !genUIDeduper.inFence && !strings.Contains(cleaned, "```") {
 				cleaned = dedupeInternalRepeatedOverlap(cleaned)
 				cleaned = dedupeAdjacentParagraphs(cleaned)
 			}
@@ -179,7 +169,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		if err == nil {
 			if tail := sanitizer.Flush(); tail != "" {
 				tail = dedupeVisibleDelta(output.String(), tail)
-				if genUIDeduper.enabled && !genUIDeduper.inFence && !strings.Contains(tail, "```") {
+				if !genUIDeduper.inFence && !strings.Contains(tail, "```") {
 					tail = dedupeInternalRepeatedOverlap(tail)
 					tail = dedupeAdjacentParagraphs(tail)
 				}
@@ -276,7 +266,11 @@ func dedupeVisibleDelta(already, delta string) string {
 	}
 	trimmed := strings.TrimLeft(delta, "\r\n")
 	if trimmed != delta {
-		for overlap := max; overlap >= 24; overlap-- {
+		trimMax := len(already)
+		if len(trimmed) < trimMax {
+			trimMax = len(trimmed)
+		}
+		for overlap := trimMax; overlap >= 24; overlap-- {
 			if !utf8.ValidString(already[len(already)-overlap:]) || !utf8.ValidString(trimmed[:overlap]) {
 				continue
 			}

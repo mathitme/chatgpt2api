@@ -4,10 +4,9 @@ import "strings"
 
 const minRepeatedGenUILineBytes = 48
 
-// genUIStreamDeduper removes complete long lines that reappear after a
-// component fallback is rendered alongside its plain text. It only activates
-// for replies that contain GenUI markup, and emits ordinary first occurrences
-// as soon as their text no longer matches a previously seen line.
+// genUIStreamDeduper removes complete long lines that reappear in streamed
+// answers, including text repeated by component fallbacks. It emits ordinary
+// first occurrences as soon as their text no longer matches a prior line.
 type genUIStreamDeduper struct {
 	enabled  bool
 	inFence  bool

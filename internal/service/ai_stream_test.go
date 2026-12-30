@@ -67,3 +67,12 @@ func TestDedupeInternalRepeatedOverlap(t *testing.T) {
 		t.Fatalf("internal overlap dedupe = %q, want %q", got, want)
 	}
 }
+
+func TestDedupeAdjacentLongParagraphs(t *testing.T) {
+	paragraph := "这是一段在上游流中重复出现的较长说明，应该只保留一个版本。"
+	input := paragraph + "\n\n" + paragraph + "\n\n后续说明。"
+	want := paragraph + "\n\n后续说明。"
+	if got := dedupeAdjacentParagraphs(input); got != want {
+		t.Fatalf("adjacent paragraph dedupe = %q, want %q", got, want)
+	}
+}
