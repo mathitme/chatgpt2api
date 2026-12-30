@@ -143,9 +143,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		genUIDeduper := newGenUIStreamDeduper()
 		genUIDeduper.Enable(output.String())
 		eventCallback := func(event map[string]any) {
-			if !search {
-				return
-			}
 			for _, source := range protocol.ExtractSearchSources(event) {
 				if source.Reference == "" || source.URL == "" {
 					continue
