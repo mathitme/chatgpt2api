@@ -139,7 +139,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
 		genUIDeduper.Enable(output.String())
-		markdownFilter := protocol.NewMarkdownEmphasisStreamFilter()
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			raw += value
 			if search || citationMode || protocol.HasSearchCitationMarker(raw) {
@@ -171,7 +170,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				cleaned = dedupeAdjacentParagraphs(cleaned)
 			}
 			cleaned = genUIDeduper.Feed(cleaned)
-			cleaned = markdownFilter.Feed(cleaned)
 			if cleaned != "" {
 				emitted = true
 				output.WriteString(cleaned)
@@ -200,7 +198,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 					cleaned = dedupeAdjacentParagraphs(cleaned)
 				}
 				cleaned = genUIDeduper.Feed(cleaned)
-				cleaned = markdownFilter.Feed(cleaned)
 				if cleaned != "" {
 					emitted = true
 					output.WriteString(cleaned)
@@ -218,7 +215,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 					tail = dedupeAdjacentParagraphs(tail)
 				}
 				tail = genUIDeduper.Feed(tail)
-				tail = markdownFilter.Feed(tail)
 				output.WriteString(tail)
 				if delta != nil {
 					if err := delta(tail); err != nil {
@@ -227,15 +223,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				}
 			}
 			if tail := genUIDeduper.Flush(); tail != "" {
-				tail = markdownFilter.Feed(tail)
-				output.WriteString(tail)
-				if delta != nil {
-					if err := delta(tail); err != nil {
-						return output.String(), err
-					}
-				}
-			}
-			if tail := markdownFilter.Flush(); tail != "" {
 				output.WriteString(tail)
 				if delta != nil {
 					if err := delta(tail); err != nil {
