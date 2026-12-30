@@ -132,6 +132,15 @@ func TestSplitSearchCitationReference(t *testing.T) {
 	}
 }
 
+func TestHasSearchSourcePayload(t *testing.T) {
+	if !HasSearchSourcePayload(map[string]any{"v": map[string]any{"message": map[string]any{"metadata": map[string]any{"search_result_groups": []any{}}}}}) {
+		t.Fatal("search result groups were not detected")
+	}
+	if HasSearchSourcePayload(map[string]any{"v": map[string]any{"message": map[string]any{"content": map[string]any{"parts": []any{"plain text"}}}}}) {
+		t.Fatal("ordinary text event was detected as search metadata")
+	}
+}
+
 func TestSearchCitationDefinitionsOnlyUseReferencedSources(t *testing.T) {
 	sources := []SearchSource{
 		{Reference: "turn0search1", Title: "Official release", URL: "https://example.com/release"},

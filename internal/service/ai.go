@@ -131,33 +131,33 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		client := chatgpt.NewOpenAIBackendAPI(token, account.Proxy, s.proxy, s.config).WithAccountID(account.AccountID)
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
-		raw := ""
+		var rawBuilder strings.Builder
+		rawTail := ""
+		hasCitationMarker := false
 		citationMode := false
 		searchTail := ""
 		var searchSources []protocol.SearchSource
 		var searchDetail map[string]any
-		var sourceMu sync.RWMutex
 		sourcesByReference := map[string]protocol.SearchSource{}
 		pendingStreamCitation := ""
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
 		genUIDeduper.Enable(output.String())
 		eventCallback := func(event map[string]any) {
+			if !protocol.HasSearchSourcePayload(event) {
+				return
+			}
 			for _, source := range protocol.ExtractSearchSources(event) {
 				if source.Reference == "" || source.URL == "" {
 					continue
 				}
-				sourceMu.Lock()
 				current, exists := sourcesByReference[strings.ToLower(source.Reference)]
 				if !exists || current.URL == "" || current.Title == "" {
 					sourcesByReference[strings.ToLower(source.Reference)] = source
 				}
-				sourceMu.Unlock()
 			}
 		}
 		currentSources := func() []protocol.SearchSource {
-			sourceMu.RLock()
-			defer sourceMu.RUnlock()
 			result := make([]protocol.SearchSource, 0, len(sourcesByReference))
 			for _, source := range sourcesByReference {
 				result = append(result, source)
@@ -165,8 +165,13 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			return result
 		}
 		conversationID, err = client.StartConversationWithEventCallback(ctx, messages, backendModel, effort, nil, search, func(value string) error {
-			raw += value
-			if search || citationMode || protocol.HasSearchCitationMarker(raw) {
+			rawBuilder.WriteString(value)
+			rawTail += value
+			if len(rawTail) > 512 {
+				rawTail = rawTail[len(rawTail)-512:]
+			}
+			hasCitationMarker = hasCitationMarker || protocol.HasSearchCitationMarker(rawTail)
+			if search || citationMode || hasCitationMarker {
 				citationMode = true
 				value = protocol.PreserveSearchCitationMarkers(value)
 				if delta != nil {
@@ -221,6 +226,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			}
 			return nil
 		}, nil, eventCallback)
+		raw := rawBuilder.String()
 		if err == nil {
 			if conversationID != "" && (search || protocol.HasSearchCitationMarker(raw)) {
 				searchDetail, err = client.SearchConversation(ctx, conversationID)

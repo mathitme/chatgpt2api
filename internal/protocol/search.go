@@ -295,6 +295,35 @@ func HasSearchCitationMarker(text string) bool {
 	return strings.Contains(text, "\ue200cite\ue202") || strings.Contains(text, "\ue200url\ue202") || searchCitationMarkerPattern.MatchString(text)
 }
 
+func HasSearchSourcePayload(value any) bool {
+	return hasSearchSourcePayload(value, 0)
+}
+
+func hasSearchSourcePayload(value any, depth int) bool {
+	if depth > 8 {
+		return false
+	}
+	switch item := value.(type) {
+	case []any:
+		for _, child := range item {
+			if hasSearchSourcePayload(child, depth+1) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, child := range item {
+			switch key {
+			case "search_result_groups", "content_references", "inline_cot_expandable_content", "ref_id":
+				return true
+			}
+			if depth < 4 && hasSearchSourcePayload(child, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ExtractSearchSources finds source records in the upstream conversation
 // response. ChatGPT keeps these URLs in message metadata while the text stream
 // can contain only turn IDs such as turn0search1. It carries a turn ID across
