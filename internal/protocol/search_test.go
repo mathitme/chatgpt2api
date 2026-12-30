@@ -70,13 +70,36 @@ func TestSearchSourceLinksMatchesTurnReference(t *testing.T) {
 
 func TestPreserveSearchCitationMarkers(t *testing.T) {
 	for input, want := range map[string]string{
-		"claim \ue200cite\ue202turn0search1\ue201":                          "claim [来源][turn0search1]",
-		`claim <Cite refs={["turn656313news18"]} title="Financial Times"/>`: `claim [Financial Times][turn656313news18]`,
-		`claim ref="turn656313news19" title="Reuters"/>`:                    `claim [Reuters][turn656313news19]`,
+		"claim \ue200cite\ue202turn0search1\ue201":                                "claim [来源][turn0search1]",
+		`claim <Cite refs={["turn656313news18"]} title="Financial Times"/>`:       `claim [Financial Times][turn656313news18]`,
+		`claim <Link ref="turn656313news18" title="Financial Times"/>`:            `claim [Financial Times][turn656313news18]`,
+		`claim <Link href="https://example.com/report" title="Official report"/>`: `claim [Official report](https://example.com/report)`,
+		`claim ref="turn656313news19" title="Reuters"/>`:                          `claim [Reuters][turn656313news19]`,
 	} {
 		if got := PreserveSearchCitationMarkers(input); got != want {
 			t.Errorf("PreserveSearchCitationMarkers(%q) = %q, want %q", input, got, want)
 		}
+	}
+}
+
+func TestGenUILinkCitationResolvesInlineAndSkipsFallbackList(t *testing.T) {
+	sources := []SearchSource{{
+		Reference: "turn0search0",
+		Title:     "Google security notice",
+		URL:       "https://blog.google/security/incident",
+	}}
+	raw := `已确认事实见 <Link ref="turn0search0" title="Google security notice"/>。`
+	marked := PreserveSearchCitationMarkers(raw)
+	prefix, tail := SplitSearchCitationTail(marked)
+	if prefix != "已确认事实见 " || tail != `[Google security notice][turn0search0]。` {
+		t.Fatalf("citation split = %q / %q", prefix, tail)
+	}
+	resolved := ResolveSearchCitationLinks(prefix+tail, sources)
+	if want := "已确认事实见 [Google security notice](https://blog.google/security/incident)。"; resolved != want {
+		t.Fatalf("resolved citation = %q, want %q", resolved, want)
+	}
+	if got := SearchSourceLinks(sources, resolved, raw); got != "" {
+		t.Fatalf("inline citation also produced fallback list: %q", got)
 	}
 }
 

@@ -829,6 +829,18 @@ func genUITagText(raw, name string) string {
 	for _, match := range genUIAttributePattern.FindAllStringSubmatch(raw, -1) {
 		attributes[strings.ToLower(match[1])] = html.UnescapeString(match[2])
 	}
+	if name == "link" {
+		title := strings.TrimSpace(attributes["title"])
+		if reference := searchSourceReferenceTokenPattern.FindString(raw); reference != "" {
+			return citationReferenceLinks(reference, title)
+		}
+		if link := cleanSearchURL(attributes["href"]); link != "" {
+			if title == "" {
+				title = link
+			}
+			return markdownSearchLink(title, link)
+		}
+	}
 	if name == "caption" {
 		return "\n\n*"
 	}

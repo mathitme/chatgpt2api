@@ -88,6 +88,19 @@ func TestSanitizeInlineGenUICitationTag(t *testing.T) {
 	}
 }
 
+func TestSanitizeInlineGenUILinkCitation(t *testing.T) {
+	text := `据官方公告 <Link ref="turn0search0" title="谷歌安全公告"/>，事件已确认。`
+	want := `据官方公告 [谷歌安全公告][turn0search0]，事件已确认。`
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("link citation = %q, want %q", got, want)
+	}
+	text = `直接链接 <Link href="https://example.com/report" title="原始报告"/>。`
+	want = `直接链接 [原始报告](https://example.com/report)。`
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("link URL = %q, want %q", got, want)
+	}
+}
+
 func TestHasGenUIMarkup(t *testing.T) {
 	for _, text := range []string{
 		`<badge color="success">已确认</badge>`,

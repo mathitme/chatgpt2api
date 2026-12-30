@@ -1,6 +1,10 @@
 package service
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestDedupeVisibleDeltaRemovesOverlappingSnapshot(t *testing.T) {
 	previous := "判断A股最近几周的表现，最重要的不是看指数涨了还是跌了，而是要看三个问题："
@@ -65,6 +69,19 @@ func TestDedupeInternalRepeatedOverlap(t *testing.T) {
 	want := "前文说明这一段需要保留。\n\n这是被重复插入的完整段落，应该只保留一次。\n\n后续内容。"
 	if got := dedupeInternalRepeatedOverlap(text); got != want {
 		t.Fatalf("internal overlap dedupe = %q, want %q", got, want)
+	}
+}
+
+func TestDedupeInternalRepeatedLongSnapshotSection(t *testing.T) {
+	var section strings.Builder
+	for index := 0; index < 180; index++ {
+		section.WriteString(fmt.Sprintf("第%03d阶段证据记录包含不同编号和完整事实。", index))
+	}
+	paragraph := section.String()
+	input := "前文。\n\n" + paragraph + "\n\n" + paragraph + "\n\n后文。"
+	want := "前文。\n\n" + paragraph + "\n\n后文。"
+	if got := dedupeInternalRepeatedOverlap(input); got != want {
+		t.Fatalf("long internal overlap length = %d, want %d", len(got), len(want))
 	}
 }
 

@@ -18,9 +18,10 @@ var searchURLPattern = regexp.MustCompile(`https?://[^\s)>]+`)
 var searchCitationMarkerPattern = regexp.MustCompile(`(?i)(?:<\s*(?:cite|citation|source|sources)\b|\brefs?\s*=\s*["']?turn\d+[a-z]*\d+)`)
 var searchSourceReferencePattern = regexp.MustCompile(`(?i)^turn\d+[a-z]*\d+$`)
 var searchSourceReferenceTokenPattern = regexp.MustCompile(`(?i)turn\d+[a-z]*\d+`)
-var searchCitationTagPattern = regexp.MustCompile(`(?is)<\s*(?:cite|citation|source|sources)\b[^>]*?/?>`)
+var searchCitationTagPattern = regexp.MustCompile(`(?is)<\s*(?:cite|citation|source|sources|link)\b[^>]*?/?>`)
 var searchLooseCitationPattern = regexp.MustCompile(`(?is)\brefs?\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+title\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))?\s*/?>`)
 var searchCitationTitlePattern = regexp.MustCompile(`(?is)\btitle\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+var searchTagAttributePattern = regexp.MustCompile(`(?is)\b([a-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 var searchReferenceLinkPattern = regexp.MustCompile(`\[((?:\\.|[^\]])*)\]\[(turn\d+[a-z]*\d+)\]`)
 
 type SearchSource struct {
@@ -88,6 +89,19 @@ func PreserveSearchCitationMarkers(text string) string {
 		return citationReferenceLinks(body, "")
 	})
 	text = searchCitationTagPattern.ReplaceAllStringFunc(text, func(tag string) string {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "<link") {
+			title := citationTitle(tag)
+			if reference := searchSourceReferenceTokenPattern.FindString(tag); reference != "" {
+				return citationReferenceLinks(reference, title)
+			}
+			if link := cleanSearchURL(searchTagAttribute(tag, "href")); link != "" {
+				if title == "" {
+					title = link
+				}
+				return markdownSearchLink(title, link)
+			}
+			return tag
+		}
 		if !searchSourceReferenceTokenPattern.MatchString(tag) {
 			return tag
 		}
@@ -99,6 +113,19 @@ func PreserveSearchCitationMarkers(text string) string {
 		}
 		return citationReferenceLinks(marker, citationTitle(marker))
 	})
+}
+
+func searchTagAttribute(tag, name string) string {
+	for _, match := range searchTagAttributePattern.FindAllStringSubmatch(tag, -1) {
+		if !strings.EqualFold(match[1], name) {
+			continue
+		}
+		if match[2] != "" {
+			return match[2]
+		}
+		return match[3]
+	}
+	return ""
 }
 
 // SearchCitationDefinitions emits an inline source list only for references

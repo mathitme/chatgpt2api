@@ -345,7 +345,7 @@ func dedupeAdjacentParagraphs(text string) string {
 }
 
 func dedupeInternalRepeatedOverlap(text string) string {
-	for pass := 0; pass < 8 && len(text) >= 36; pass++ {
+	for pass := 0; pass < 32 && len(text) >= 36; pass++ {
 		removed := false
 		for gapStart := 0; gapStart < len(text); {
 			r, size := utf8.DecodeRuneInString(text[gapStart:])
@@ -365,21 +365,32 @@ func dedupeInternalRepeatedOverlap(text string) string {
 				gapEnd += nextSize
 			}
 			left, right := text[:gapStart], text[gapEnd:]
-			maxOverlap := len(left)
-			if len(right) < maxOverlap {
-				maxOverlap = len(right)
+			maxShortOverlap := len(left)
+			if len(right) < maxShortOverlap {
+				maxShortOverlap = len(right)
 			}
-			if maxOverlap > 512 {
-				maxOverlap = 512
+			if maxShortOverlap > 512 {
+				maxShortOverlap = 512
 			}
-			for overlap := maxOverlap; overlap >= 18; overlap-- {
-				leftSuffix, rightPrefix := left[len(left)-overlap:], right[:overlap]
-				if !utf8.ValidString(leftSuffix) || !utf8.ValidString(rightPrefix) || leftSuffix != rightPrefix {
-					continue
+			overlap := 0
+			for candidate := maxShortOverlap; candidate >= 18; candidate-- {
+				leftSuffix, rightPrefix := left[len(left)-candidate:], right[:candidate]
+				if utf8.ValidString(leftSuffix) && utf8.ValidString(rightPrefix) && leftSuffix == rightPrefix {
+					overlap = candidate
+					break
 				}
+			}
+			if strings.ContainsAny(text[gapStart:gapEnd], "\r\n") &&
+				(overlap == 0 || (overlap == 512 && len(left) > 512 && len(right) > 512)) {
+				if longOverlap := longestUTF8Overlap(left, right, 64*1024); longOverlap > overlap {
+					overlap = longOverlap
+				}
+			}
+			if overlap >= 18 {
 				if overlap < len(right) {
 					after, _ := utf8.DecodeRuneInString(right[overlap:])
 					if after != '\n' && after != '\r' && after != '\t' && after != ' ' && !strings.ContainsRune("，。；：！？.!?,;:)」』】", after) {
+						gapStart = gapEnd
 						continue
 					}
 				}
@@ -397,6 +408,52 @@ func dedupeInternalRepeatedOverlap(text string) string {
 		}
 	}
 	return text
+}
+
+// longestUTF8Overlap finds the longest prefix of right that is also a suffix
+// of left. KMP keeps this linear for long rebuilt snapshots, which can repeat
+// several thousand characters between stream chunks.
+func longestUTF8Overlap(left, right string, maxBytes int) int {
+	limit := len(right)
+	if limit > len(left) {
+		limit = len(left)
+	}
+	if limit > maxBytes {
+		limit = maxBytes
+	}
+	for limit > 0 && limit < len(right) && !utf8.RuneStart(right[limit]) {
+		limit--
+	}
+	if limit < 18 {
+		return 0
+	}
+	pattern := right[:limit]
+	failure := make([]int, limit)
+	for index, matched := 1, 0; index < limit; index++ {
+		for matched > 0 && pattern[index] != pattern[matched] {
+			matched = failure[matched-1]
+		}
+		if pattern[index] == pattern[matched] {
+			matched++
+		}
+		failure[index] = matched
+	}
+	matched := 0
+	for index := len(left) - limit; index < len(left); index++ {
+		for matched > 0 && left[index] != pattern[matched] {
+			matched = failure[matched-1]
+		}
+		if left[index] == pattern[matched] {
+			matched++
+		}
+		if matched == limit && index+1 < len(left) {
+			matched = failure[matched-1]
+		}
+	}
+	for matched >= 18 && (!utf8.ValidString(left[len(left)-matched:]) || !utf8.ValidString(right[:matched])) {
+		matched--
+	}
+	return matched
 }
 
 func (s *AIService) PrepareMessages(messages []map[string]any) []map[string]any {
