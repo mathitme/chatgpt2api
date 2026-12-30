@@ -11,6 +11,54 @@ type ToolCall struct {
 	Name      string
 	Arguments map[string]any
 }
+
+// ToolCallTextStreamFilter holds a possible partial tool-call marker so normal
+// assistant text can stream immediately without leaking the tool XML to clients.
+type ToolCallTextStreamFilter struct {
+	pending    string
+	inToolCall bool
+}
+
+const toolCallStreamMarker = "<tool_calls"
+
+func (f *ToolCallTextStreamFilter) Feed(value string) string {
+	if f.inToolCall || value == "" {
+		return ""
+	}
+	f.pending += value
+	if index := strings.Index(strings.ToLower(f.pending), toolCallStreamMarker); index >= 0 {
+		visible := f.pending[:index]
+		f.pending = ""
+		f.inToolCall = true
+		return visible
+	}
+	keep := 0
+	max := len(toolCallStreamMarker) - 1
+	if len(f.pending) < max {
+		max = len(f.pending)
+	}
+	for length := max; length > 0; length-- {
+		if strings.EqualFold(f.pending[len(f.pending)-length:], toolCallStreamMarker[:length]) {
+			keep = length
+			break
+		}
+	}
+	visibleEnd := len(f.pending) - keep
+	visible := f.pending[:visibleEnd]
+	f.pending = f.pending[visibleEnd:]
+	return visible
+}
+
+func (f *ToolCallTextStreamFilter) Flush() string {
+	if f.inToolCall {
+		f.pending = ""
+		return ""
+	}
+	value := f.pending
+	f.pending = ""
+	return value
+}
+
 type toolXMLCall struct {
 	ToolName   string            `xml:"tool_name"`
 	Name       string            `xml:"name"`

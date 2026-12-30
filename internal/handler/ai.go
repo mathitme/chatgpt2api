@@ -117,20 +117,36 @@ func (h *AIHandler) chat(c *gin.Context) {
 		emit := func(event gin.H) {
 			writeSSE(c, event)
 		}
-		emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]string{"role": "assistant"}, "finish_reason": nil}}})
 		output := strings.Builder{}
+		sentRole := false
+		emitDelta := func(delta gin.H) {
+			if !sentRole {
+				delta["role"] = "assistant"
+				sentRole = true
+			}
+			emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}}})
+		}
 		if functionTools {
-			text, err := h.service.Text(c.Request.Context(), model, messages, effort, search, nil, callLog)
-			output.WriteString(text)
-			calls := protocol.ParseToolCalls(text)
+			var toolText protocol.ToolCallTextStreamFilter
+			text, err := h.service.Text(c.Request.Context(), model, messages, effort, search, func(delta string) error {
+				output.WriteString(delta)
+				if visible := toolText.Feed(delta); visible != "" {
+					emitDelta(gin.H{"content": visible})
+				}
+				return nil
+			}, callLog)
 			if err != nil {
 				emit(gin.H{"error": gin.H{"message": err.Error(), "type": "upstream_error"}})
 			} else {
-				delta := gin.H{"content": protocol.VisibleToolText(text)}
-				if len(calls) > 0 {
-					delta["tool_calls"] = openAIToolCalls(calls)
+				if tail := toolText.Flush(); tail != "" {
+					emitDelta(gin.H{"content": tail})
 				}
-				emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{map[string]any{"index": 0, "delta": delta, "finish_reason": nil}}})
+				calls := protocol.ParseToolCalls(text)
+				if len(calls) > 0 {
+					emitDelta(gin.H{"tool_calls": openAIToolCalls(calls)})
+				} else if !sentRole {
+					emitDelta(gin.H{"content": ""})
+				}
 				reason := "stop"
 				if len(calls) > 0 {
 					reason = "tool_calls"
@@ -146,6 +162,9 @@ func (h *AIHandler) chat(c *gin.Context) {
 			if err != nil {
 				emit(gin.H{"error": gin.H{"message": err.Error(), "type": "upstream_error"}})
 			} else {
+				if !sentRole {
+					emitDelta(gin.H{"content": ""})
+				}
 				emit(gin.H{"id": id, "object": "chat.completion.chunk", "created": created, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
 			}
 		}
@@ -278,14 +297,24 @@ func (h *AIHandler) responses(c *gin.Context) {
 			outputIndex = 1
 		}
 		text := strings.Builder{}
+		textItemAdded := !functionTools
 		if !functionTools {
 			emit(gin.H{"type": "response.output_item.added", "output_index": outputIndex, "item": textOutputItem("", itemID, "in_progress")})
 		}
 		var err error
+		var toolText protocol.ToolCallTextStreamFilter
 		if functionTools {
-			var value string
-			value, err = h.service.Text(c.Request.Context(), model, messages, thinkingEffort(body), search, nil, callLog)
-			text.WriteString(value)
+			_, err = h.service.Text(c.Request.Context(), model, messages, thinkingEffort(body), search, func(delta string) error {
+				text.WriteString(delta)
+				if visible := toolText.Feed(delta); visible != "" {
+					if !textItemAdded {
+						emit(gin.H{"type": "response.output_item.added", "output_index": outputIndex, "item": textOutputItem("", itemID, "in_progress")})
+						textItemAdded = true
+					}
+					emit(gin.H{"type": "response.output_text.delta", "item_id": itemID, "output_index": outputIndex, "content_index": 0, "delta": visible})
+				}
+				return nil
+			}, callLog)
 		} else {
 			_, err = h.service.Text(c.Request.Context(), model, messages, thinkingEffort(body), search, func(delta string) error {
 				text.WriteString(delta)
@@ -296,6 +325,15 @@ func (h *AIHandler) responses(c *gin.Context) {
 		if err != nil {
 			emit(gin.H{"type": "error", "error": gin.H{"message": err.Error()}})
 		} else {
+			if functionTools {
+				if tail := toolText.Flush(); tail != "" {
+					if !textItemAdded {
+						emit(gin.H{"type": "response.output_item.added", "output_index": outputIndex, "item": textOutputItem("", itemID, "in_progress")})
+						textItemAdded = true
+					}
+					emit(gin.H{"type": "response.output_text.delta", "item_id": itemID, "output_index": outputIndex, "content_index": 0, "delta": tail})
+				}
+			}
 			response := responseObject(id, model, created, text.String(), messages)
 			items := response["output"].([]any)
 			if search {
@@ -309,19 +347,46 @@ func (h *AIHandler) responses(c *gin.Context) {
 				items = []any{searchItem, messageItem}
 				response = completedResponse(id, model, created, items, responseUsage(messages, text.String(), model), false)
 			} else if functionTools && len(protocol.ParseToolCalls(text.String())) > 0 {
-				for index, item := range items {
-					emit(gin.H{"type": "response.output_item.done", "output_index": index, "item": item})
+				visibleText := protocol.VisibleToolText(text.String())
+				outputItems := make([]any, 0, len(items)+1)
+				toolOutputIndex := outputIndex
+				if visibleText != "" {
+					messageItem := textOutputItem(visibleText, itemID, "completed")
+					emit(gin.H{"type": "response.output_text.done", "item_id": itemID, "output_index": outputIndex, "content_index": 0, "text": visibleText})
+					emit(gin.H{"type": "response.output_item.done", "output_index": outputIndex, "item": messageItem})
+					outputItems = append(outputItems, messageItem)
+					toolOutputIndex++
 				}
+				for index, rawItem := range items {
+					item, _ := rawItem.(map[string]any)
+					if item == nil {
+						continue
+					}
+					added := make(gin.H, len(item))
+					for key, value := range item {
+						added[key] = value
+					}
+					added["status"] = "in_progress"
+					itemIndex := toolOutputIndex + index
+					emit(gin.H{"type": "response.output_item.added", "output_index": itemIndex, "item": added})
+					emit(gin.H{"type": "response.output_item.done", "output_index": itemIndex, "item": item})
+					outputItems = append(outputItems, item)
+				}
+				response = completedResponse(id, model, created, outputItems, responseUsage(messages, text.String(), model), len(items) > 0)
 			} else {
 				if functionTools {
-					emit(gin.H{"type": "response.output_item.added", "output_index": 0, "item": textOutputItem("", itemID, "in_progress")})
-					if text.Len() > 0 {
-						emit(gin.H{"type": "response.output_text.delta", "item_id": itemID, "output_index": 0, "content_index": 0, "delta": text.String()})
+					if !textItemAdded {
+						emit(gin.H{"type": "response.output_item.added", "output_index": outputIndex, "item": textOutputItem("", itemID, "in_progress")})
+						textItemAdded = true
 					}
 				}
-				emit(gin.H{"type": "response.output_text.done", "item_id": itemID, "output_index": 0, "content_index": 0, "text": text.String()})
-				item := textOutputItem(text.String(), itemID, "completed")
-				emit(gin.H{"type": "response.output_item.done", "output_index": 0, "item": item})
+				visibleText := text.String()
+				if functionTools {
+					visibleText = protocol.VisibleToolText(visibleText)
+				}
+				emit(gin.H{"type": "response.output_text.done", "item_id": itemID, "output_index": outputIndex, "content_index": 0, "text": visibleText})
+				item := textOutputItem(visibleText, itemID, "completed")
+				emit(gin.H{"type": "response.output_item.done", "output_index": outputIndex, "item": item})
 				response = completedResponse(id, model, created, []any{item}, responseUsage(messages, text.String(), model), false)
 			}
 			emit(gin.H{"type": "response.completed", "response": response})

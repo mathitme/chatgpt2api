@@ -33,6 +33,12 @@ var (
 	genUIAttributePattern       = regexp.MustCompile(`([A-Za-z_:][-\w:.]*)\s*=\s*["']([^"']*)["']`)
 	genUIAttributePrefixPattern = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*$`)
 	genUIAttributeLinePattern   = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*(?:/>|\})\s*$`)
+	genUILooseAttributePrefix   = regexp.MustCompile(`(?i)\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=.*$`)
+	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
+	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
+	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
+	genUIOrphanCJKClose         = regexp.MustCompile(`</[\p{Han}]{1,8}(?=\s|$|>)`)
+	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
 	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
 	genUIEntityNames            []string
@@ -104,6 +110,31 @@ func (s *GenUISanitizer) drain(eof bool) string {
 		}
 		if !eof && lineEnd < 0 && !s.inFence && !s.inCode && genUIAttributePrefixPattern.MatchString(line) {
 			break
+		}
+		if !eof && lineEnd < 0 && !s.inFence && !s.inCode && genUILooseAttributePrefix.MatchString(line) {
+			break
+		}
+		if !s.inFence && !s.inCode && (lineEnd >= 0 || eof) {
+			if genUIImagePromptLine.MatchString(line) {
+				if lineEnd >= 0 {
+					s.writeText(&out, "\n")
+					s.buf = s.buf[lineEnd+1:]
+				} else {
+					s.buf = ""
+				}
+				continue
+			}
+			cleaned := stripLooseGenUIFragments(line)
+			if cleaned != line {
+				s.writeText(&out, cleaned)
+				if lineEnd >= 0 {
+					s.writeText(&out, "\n")
+					s.buf = s.buf[lineEnd+1:]
+				} else {
+					s.buf = ""
+				}
+				continue
+			}
 		}
 		if !s.inFence && !s.inCode && (lineEnd >= 0 || eof) && genUIAttributeLinePattern.MatchString(line) && strings.ContainsAny(line, "=/>}") {
 			if lineEnd >= 0 {
@@ -461,6 +492,21 @@ func genUIPayloadText(raw string) string {
 		}
 	}
 	return ""
+}
+
+func stripLooseGenUIFragments(line string) string {
+	if strings.Contains(line, "<") {
+		cleaned := genUIOrphanCJKClose.ReplaceAllString(line, "")
+		if cleaned != line {
+			return strings.TrimLeft(cleaned, " \t")
+		}
+		return line
+	}
+	line = genUIOrphanHandlerTail.ReplaceAllString(line, "")
+	line = genUILooseAttributePattern.ReplaceAllString(line, "")
+	line = genUIOrphanCJKClose.ReplaceAllString(line, "")
+	line = genUIOrphanComponentEnd.ReplaceAllString(line, "$1")
+	return strings.TrimRight(line, " \t")
 }
 
 func genUIBarePayloadPrefix(text string) bool {

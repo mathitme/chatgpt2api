@@ -65,6 +65,19 @@ func TestSanitizeDILIndentAndEntityObject(t *testing.T) {
 	}
 }
 
+func TestSanitizeLooseGenUIFragments(t *testing.T) {
+	text := `12月25 color="warning">等待基本面验证
+中长期 color="subtle"/>
+financial district banks commercial buildings" aspectRatio="1:1" maxWidth="104px"/>
+risk+"请结合最新数据")}>提交，进一步分析
+1.16万text>成交额
+</指 +0.23%`
+	want := "12月25 等待基本面验证\n中长期\n\n1.16万成交额\n+0.23%"
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("loose GenUI fragments = %q, want %q", got, want)
+	}
+}
+
 func TestGenUISanitizerHandlesSplitTokens(t *testing.T) {
 	sanitizer := NewGenUISanitizer()
 	chunks := []string{"前文{#ea", `ch ["甲","乙"] as x}<button>{x}</button>{/each}尾<te`, `xt title="继续"/>`}

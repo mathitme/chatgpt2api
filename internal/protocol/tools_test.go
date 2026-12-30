@@ -32,3 +32,19 @@ func TestParseToolCalls(t *testing.T) {
 		t.Fatalf("got %q", VisibleToolText(text))
 	}
 }
+
+func TestToolCallTextStreamFilterStreamsTextAndHidesToolMarkup(t *testing.T) {
+	var filter ToolCallTextStreamFilter
+	got := filter.Feed("前文<tool") + filter.Feed("_calls><tool_call>hidden</tool_call></tool_calls>尾文") + filter.Flush()
+	if want := "前文"; got != want {
+		t.Fatalf("filtered text = %q, want %q", got, want)
+	}
+}
+
+func TestToolCallTextStreamFilterKeepsOrdinaryTail(t *testing.T) {
+	var filter ToolCallTextStreamFilter
+	got := filter.Feed("普通文本<tool") + filter.Flush()
+	if want := "普通文本<tool"; got != want {
+		t.Fatalf("filtered text = %q, want %q", got, want)
+	}
+}
