@@ -37,6 +37,7 @@ var (
 	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
 	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
 	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
+	genUIStreamMarkerPattern    = regexp.MustCompile(`(?i)<\s*/?\s*(?:box|row|column|grid|card|section|list|text|title|badge|icon|radio|select|option|button|followup|caption|cite|citation|source|sources|pressable|field|label)\b|\{@(?:body|const)\b|\{#each\b|\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|classname|color|direction|radius|padding)\s*=`)
 	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
 	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
@@ -1077,6 +1078,12 @@ func hasPunctuationPrefix(text string) bool {
 func SanitizeText(text string) string {
 	sanitizer := NewGenUISanitizer()
 	return tidyGenUIBlankLines(sanitizer.Feed(text) + sanitizer.Flush())
+}
+
+// HasGenUIMarkup identifies replies where component fallbacks can repeat
+// readable text after the component tags are removed.
+func HasGenUIMarkup(text string) bool {
+	return genUIStreamMarkerPattern.MatchString(text)
 }
 
 func tidyGenUIBlankLines(text string) string {

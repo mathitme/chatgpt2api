@@ -15,3 +15,47 @@ func TestDedupeVisibleDeltaKeepsShortNaturalOverlap(t *testing.T) {
 		t.Fatalf("dedupeVisibleDelta() = %q, want %q", got, want)
 	}
 }
+
+func TestGenUIStreamDeduperDropsRepeatedLongLine(t *testing.T) {
+	line := "This complete explanation is repeated after its rendered GenUI fallback and should only appear once."
+	deduper := newGenUIStreamDeduper()
+	deduper.Enable(line + "\n")
+
+	got := deduper.Feed(line[:19])
+	got += deduper.Feed(line[19:] + "\n")
+	got += deduper.Feed("A fresh paragraph follows.")
+	got += deduper.Flush()
+	if want := "A fresh paragraph follows."; got != want {
+		t.Fatalf("GenUI dedupe = %q, want %q", got, want)
+	}
+}
+
+func TestGenUIStreamDeduperKeepsDifferentLine(t *testing.T) {
+	line := "This complete explanation is repeated after its rendered GenUI fallback and should only appear once."
+	different := line + " The ending differs."
+	deduper := newGenUIStreamDeduper()
+	deduper.Enable(line + "\n")
+
+	got := deduper.Feed(different + "\n")
+	if want := different + "\n"; got != want {
+		t.Fatalf("GenUI dedupe = %q, want %q", got, want)
+	}
+}
+
+func TestGenUIStreamDeduperIsInactiveUntilEnabled(t *testing.T) {
+	deduper := newGenUIStreamDeduper()
+	input := "a repeated line stays untouched while GenUI is absent\n"
+	if got := deduper.Feed(input); got != input {
+		t.Fatalf("inactive GenUI dedupe = %q, want %q", got, input)
+	}
+}
+
+func TestGenUIStreamDeduperKeepsRepeatedCodeLines(t *testing.T) {
+	line := "This complete explanation is repeated after its rendered GenUI fallback and should only appear once."
+	code := "```text\n" + line + "\n```\n"
+	deduper := newGenUIStreamDeduper()
+	deduper.Enable(code)
+	if got := deduper.Feed(code); got != code {
+		t.Fatalf("GenUI dedupe changed fenced code: %q", got)
+	}
+}

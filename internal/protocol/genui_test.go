@@ -80,6 +80,21 @@ ref="turn656313news18" title="Financial Times: AI model investigation"/>
 	}
 }
 
+func TestHasGenUIMarkup(t *testing.T) {
+	for _, text := range []string{
+		`<badge color="success">已确认</badge>`,
+		`{@body const [horizon,setHorizon] = DIL.useState("中线")}`,
+		`query="image prompt" aspectRatio="1:1" maxWidth="104px"/>`,
+	} {
+		if !HasGenUIMarkup(text) {
+			t.Errorf("HasGenUIMarkup(%q) = false, want true", text)
+		}
+	}
+	if HasGenUIMarkup("普通 Markdown 里提到了 color 和 button 两个词。") {
+		t.Fatal("ordinary prose was detected as GenUI markup")
+	}
+}
+
 func TestGenUISanitizerHandlesSplitTokens(t *testing.T) {
 	sanitizer := NewGenUISanitizer()
 	chunks := []string{"前文{#ea", `ch ["甲","乙"] as x}<button>{x}</button>{/each}尾<te`, `xt title="继续"/>`}

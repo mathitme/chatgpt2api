@@ -132,9 +132,21 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
 		raw, clean := "", ""
+		genUIMarkerWindow := ""
 		sanitizer := protocol.NewGenUISanitizer()
+		genUIDeduper := newGenUIStreamDeduper()
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			raw += value
+			if !genUIDeduper.enabled {
+				markerScan := genUIMarkerWindow + value
+				if protocol.HasGenUIMarkup(markerScan) {
+					genUIDeduper.Enable(output.String())
+				} else if len(markerScan) > 128 {
+					genUIMarkerWindow = markerScan[len(markerScan)-128:]
+				} else {
+					genUIMarkerWindow = markerScan
+				}
+			}
 			if search {
 				next := protocol.CleanSearchText(raw)
 				if !strings.HasPrefix(next, clean) {
@@ -148,6 +160,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			}
 			cleaned := sanitizer.Feed(value)
 			cleaned = dedupeVisibleDelta(output.String(), cleaned)
+			cleaned = genUIDeduper.Feed(cleaned)
 			if cleaned != "" {
 				emitted = true
 				output.WriteString(cleaned)
@@ -160,6 +173,15 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		if err == nil {
 			if tail := sanitizer.Flush(); tail != "" {
 				tail = dedupeVisibleDelta(output.String(), tail)
+				tail = genUIDeduper.Feed(tail)
+				output.WriteString(tail)
+				if delta != nil {
+					if err := delta(tail); err != nil {
+						return output.String(), err
+					}
+				}
+			}
+			if tail := genUIDeduper.Flush(); tail != "" {
 				output.WriteString(tail)
 				if delta != nil {
 					if err := delta(tail); err != nil {
