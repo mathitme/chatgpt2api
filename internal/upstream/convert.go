@@ -144,6 +144,7 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 	upstreamError := ""
 	started, createdSent := false, false
 	ignoreConversationPatches := false
+	pendingDirectAppend := ""
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
@@ -171,6 +172,10 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 		} else if value := event["error_code"]; value != nil {
 			upstreamError = fmt.Sprint(value)
 		}
+		// ChatGPT can send a text append and immediately repeat that same append
+		// inside a larger metadata patch. The latter is a state mirror, not new
+		// assistant text. Apply the matching content operation only once.
+		mirrorAppend := pendingDirectAppend
 		if id, ok := event["conversation_id"].(string); ok {
 			conversationID = id
 		}
@@ -215,7 +220,22 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 				text = value
 			}
 		} else if started && !ignoreConversationPatches {
-			text = applyConversationTextPatch(event, current)
+			if mirrorAppend != "" {
+				var skipped bool
+				text, skipped = applyConversationTextPatchSkippingMirroredAppend(event, current, mirrorAppend)
+				if skipped {
+					// Keep the mirror armed: the same append can appear in more
+					// than one consecutive metadata patch.
+					pendingDirectAppend = mirrorAppend
+				} else if value, ok := conversationTextAppend(event); ok {
+					pendingDirectAppend = value
+				}
+			} else {
+				text = applyConversationTextPatch(event, current)
+				if value, ok := conversationTextAppend(event); ok {
+					pendingDirectAppend = value
+				}
+			}
 		} else {
 			continue
 		}
@@ -253,12 +273,69 @@ func visuallyHiddenAssistantFinal(event map[string]any) bool {
 		metadata, _ := message["metadata"].(map[string]any)
 		recipient, _ := message["recipient"].(string)
 		channel, _ := message["channel"].(string)
-		if author["role"] == "assistant" && metadata["is_visually_hidden_from_conversation"] == true &&
+		status, _ := message["status"].(string)
+		finished := strings.HasPrefix(status, "finished") || status == "completed" || message["end_turn"] == true
+		if author["role"] == "assistant" && finished && metadata["is_visually_hidden_from_conversation"] == true &&
 			(recipient == "" || recipient == "all") && (channel == "" || channel == "final") {
 			return true
 		}
 	}
 	return false
+}
+
+func conversationTextAppend(event map[string]any) (string, bool) {
+	if event["p"] == nil && event["o"] == nil {
+		if value, ok := event["v"].(string); ok {
+			return value, true
+		}
+	}
+	if event["p"] == "/message/content/parts/0" && event["o"] == "append" {
+		value, _ := event["v"].(string)
+		return value, true
+	}
+	operations, _ := event["v"].([]any)
+	for index := len(operations) - 1; index >= 0; index-- {
+		operation, _ := operations[index].(map[string]any)
+		if operation["p"] == "/message/content/parts/0" && operation["o"] == "append" {
+			value, _ := operation["v"].(string)
+			return value, true
+		}
+	}
+	return "", false
+}
+
+func applyConversationTextPatchSkippingMirroredAppend(event map[string]any, current, mirrored string) (string, bool) {
+	original := current
+	if event["p"] == nil && event["o"] == nil {
+		if value, ok := event["v"].(string); ok && value == mirrored {
+			return current, true
+		}
+	}
+	if event["p"] == "/message/content/parts/0" && event["o"] == "append" {
+		return applyConversationTextPatch(event, current), false
+	}
+	operations, ok := event["v"].([]any)
+	if !ok {
+		return applyConversationTextPatch(event, current), false
+	}
+	skipped := false
+	for _, raw := range operations {
+		operation, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if !skipped && operation["p"] == "/message/content/parts/0" && operation["o"] == "append" {
+			if value, ok := operation["v"].(string); ok && value == mirrored {
+				skipped = true
+				continue
+			}
+		}
+		current = applyConversationTextPatch(operation, current)
+	}
+	if !skipped {
+		return applyConversationTextPatch(event, original), false
+	}
+	return current, true
 }
 
 // conversationSnapshotDelta converts the upstream's mixed append/snapshot

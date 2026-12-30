@@ -54,6 +54,41 @@ func TestReadConversationSSEIgnoresPatchesAfterVisuallyHiddenFinalSnapshot(t *te
 	}
 }
 
+func TestReadConversationSSEContinuesAfterHiddenInProgressFragment(t *testing.T) {
+	stream := strings.Join([]string{
+		`data: {"v":{"message":{"id":"visible","author":{"role":"assistant"},"channel":"final","status":"in_progress","content":{"parts":["start"]}}}}` + "\n\n",
+		`data: {"v":{"message":{"id":"fragment","author":{"role":"assistant"},"channel":"final","status":"in_progress","content":{"parts":["##"]},"metadata":{"is_visually_hidden_from_conversation":true,"is_message_fragment":true}}}}` + "\n\n",
+		`data: {"p":"/message/content/parts/0","o":"append","v":" continued"}` + "\n\n",
+		"data: [DONE]\n\n",
+	}, "")
+	var output strings.Builder
+	if _, err := readConversationSSE(strings.NewReader(stream), func(value string) error { output.WriteString(value); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "start continued"; got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestReadConversationSSEDoesNotDoubleApplyMirroredAppend(t *testing.T) {
+	stream := strings.Join([]string{
+		`data: {"v":{"message":{"id":"m1","author":{"role":"assistant"},"status":"in_progress","content":{"parts":["start"]}}}}` + "\n\n",
+		`data: {"p":"/message/content/parts/0","o":"append","v":" middle"}` + "\n\n",
+		`data: {"o":"patch","v":[{"p":"/message/update_time","o":"replace","v":1},{"p":"/message/content/parts/0","o":"append","v":" middle"},{"p":"/message/metadata/model_dil_v2/code","o":"replace","v":"state"}]}` + "\n\n",
+		`data: {"o":"patch","v":[{"p":"/message/update_time","o":"replace","v":2},{"p":"/message/content/parts/0","o":"append","v":" middle"}]}` + "\n\n",
+		`data: {"p":"/message/content/parts/0","o":"append","v":" end"}` + "\n\n",
+		`data: {"p":"/message/content/parts/0","o":"append","v":" end"}` + "\n\n",
+		"data: [DONE]\n\n",
+	}, "")
+	var output strings.Builder
+	if _, err := readConversationSSE(strings.NewReader(stream), func(value string) error { output.WriteString(value); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := output.String(), "start middle end end"; got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
 func TestConversationSnapshotDeltaDoesNotReplayRebuiltAnswer(t *testing.T) {
 	current := strings.Repeat("前面已经输出的完整正文，", 12)
 	next := current + "后续新增内容。"
