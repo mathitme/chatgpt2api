@@ -164,7 +164,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			}
 		}
 		if nextIndex > 0 && nextIndex < len(s.buf) && nextMarker != "\ue200" {
-			out.WriteString(s.buf[:nextIndex])
+			s.writeText(&out, s.buf[:nextIndex])
 			s.buf = s.buf[nextIndex:]
 			continue
 		}
@@ -514,6 +514,22 @@ func genUIBarePayloadPrefix(text string) bool {
 	return false
 }
 
+func (s *GenUISanitizer) writeText(out *strings.Builder, text string) {
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if s.swallowIndent && !s.inFence {
+			if ch == ' ' || ch == '\t' {
+				continue
+			}
+			s.swallowIndent = false
+		}
+		out.WriteByte(ch)
+		if ch == '\n' && s.dilDepth > 0 {
+			s.swallowIndent = true
+		}
+	}
+}
+
 // genUIBalancedEnd returns the end-exclusive offset of one balanced JSON-like
 // array/object. It only runs after a narrow GenUI payload prefix is recognized.
 func genUIBalancedEnd(text string, limit int) int {
@@ -653,9 +669,11 @@ func genUITagEnd(text string) (end int, name string, closeTag, dil, complete boo
 	name = strings.ToLower(rawName)
 	dil = genUITags[name] || strings.Contains(rawName, "-") || (len(rawName) > 1 && rawName[0] >= 'A' && rawName[0] <= 'Z' && rawName != strings.ToUpper(rawName)) || genUIMixedCaseName(rawName)
 	if !dil {
-		for tag := range genUITags {
-			if strings.HasPrefix(tag, name) {
-				return 0, name, closeTag, true, false
+		if position == len(text) {
+			for tag := range genUITags {
+				if strings.HasPrefix(tag, name) {
+					return 0, name, closeTag, true, false
+				}
 			}
 		}
 		return 0, name, closeTag, false, false
