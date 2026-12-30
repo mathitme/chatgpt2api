@@ -19,6 +19,7 @@ type GenUISanitizer struct {
 	dilDepth        int
 	inFence         bool
 	inCode          bool
+	swallowIndent   bool
 	pendingSpace    string
 	expansionBudget int
 	expansionBlocks int
@@ -32,6 +33,9 @@ var (
 	genUIAttributePattern       = regexp.MustCompile(`([A-Za-z_:][-\w:.]*)\s*=\s*["']([^"']*)["']`)
 	genUIAttributePrefixPattern = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*$`)
 	genUIAttributeLinePattern   = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*(?:/>|\})\s*$`)
+	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
+	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
+	genUIEntityNames            []string
 	genUIEntityTypes            = map[string]bool{
 		"people": true, "company": true, "stock": true, "software": true,
 		"database": true, "book": true, "product": true, "brand": true,
@@ -57,6 +61,9 @@ func init() {
 	for _, name := range strings.Fields(`box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip`) {
 		genUITags[name] = true
 	}
+	for name := range genUIEntityTypes {
+		genUIEntityNames = append(genUIEntityNames, name)
+	}
 }
 
 func NewGenUISanitizer() *GenUISanitizer {
@@ -73,6 +80,7 @@ func (s *GenUISanitizer) Flush() string {
 	s.buf = ""
 	s.dilDepth = 0
 	s.inFence, s.inCode = false, false
+	s.swallowIndent = false
 	s.pendingSpace = ""
 	s.expansionBudget = genUIMaxExpansion
 	s.expansionBlocks = 0
@@ -82,6 +90,13 @@ func (s *GenUISanitizer) Flush() string {
 func (s *GenUISanitizer) drain(eof bool) string {
 	var out strings.Builder
 	for len(s.buf) > 0 {
+		if s.swallowIndent {
+			if !s.inFence && (s.buf[0] == ' ' || s.buf[0] == '\t') {
+				s.buf = s.buf[1:]
+				continue
+			}
+			s.swallowIndent = false
+		}
 		lineEnd := strings.IndexByte(s.buf, '\n')
 		line := s.buf
 		if lineEnd >= 0 {
@@ -246,6 +261,20 @@ func (s *GenUISanitizer) drain(eof bool) string {
 		}
 
 		if strings.HasPrefix(s.buf, "{") {
+			if genUIBarePayloadPrefix(s.buf) {
+				if !eof {
+					if end := genUIBalancedEnd(s.buf, 2000); end < 0 && len(s.buf) <= 2000 {
+						break
+					}
+				}
+				if end := genUIBalancedEnd(s.buf, 2000); end > 0 {
+					if replacement, matched := genUIBarePayloadText(s.buf[:end]); matched {
+						out.WriteString(replacement)
+						s.buf = s.buf[end:]
+						continue
+					}
+				}
+			}
 			end, directive, complete := genUIDirectiveEnd(s.buf)
 			if directive && !complete {
 				if eof || len(s.buf) > genUIMaxHold {
@@ -311,10 +340,30 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			s.buf = s.buf[1:]
 			continue
 		}
+		if s.buf[0] == '\n' {
+			out.WriteByte('\n')
+			s.buf = s.buf[1:]
+			if s.dilDepth > 0 {
+				s.swallowIndent = true
+			}
+			continue
+		}
 
 		// Bare entity payloads occasionally arrive after the PUA wrapper was
-		// stripped by the upstream. Replace only the narrow known signature.
+		// stripped by the upstream. Replace only narrow known signatures.
 		if strings.HasPrefix(s.buf, "[") {
+			if genUIBarePayloadPrefix(s.buf) && !eof {
+				if end := genUIBalancedEnd(s.buf, 2000); end < 0 && len(s.buf) <= 2000 {
+					break
+				}
+			}
+			if end := genUIBalancedEnd(s.buf, 2000); end > 0 {
+				if replacement, matched := genUIBarePayloadText(s.buf[:end]); matched {
+					out.WriteString(replacement)
+					s.buf = s.buf[end:]
+					continue
+				}
+			}
 			if s.buf == "[" && !eof {
 				break
 			}
@@ -353,10 +402,27 @@ func genUIPayloadText(raw string) string {
 	data := parts[1:]
 	switch kind {
 	case "entity":
-		var value []any
 		payload := strings.Join(data, "\ue202")
-		if json.Unmarshal([]byte(payload), &value) == nil && len(value) > 1 {
-			if label, ok := value[1].(string); ok {
+		var value any
+		if json.Unmarshal([]byte(payload), &value) == nil {
+			switch item := value.(type) {
+			case []any:
+				if len(item) > 1 {
+					if label, ok := item[1].(string); ok {
+						return strings.TrimSpace(label)
+					}
+				}
+			case map[string]any:
+				for _, key := range []string{"name", "title", "text"} {
+					if label, ok := item[key].(string); ok && strings.TrimSpace(label) != "" {
+						return strings.TrimSpace(label)
+					}
+				}
+			}
+		}
+		if match := genUIEntityLabelPattern.FindStringSubmatch(payload); len(match) > 2 {
+			var label string
+			if json.Unmarshal([]byte(`"`+match[2]+`"`), &label) == nil {
 				return strings.TrimSpace(label)
 			}
 		}
@@ -372,7 +438,10 @@ func genUIPayloadText(raw string) string {
 		if label != "" && (strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://")) {
 			return label + " (" + link + ")"
 		}
-		return label
+		if label != "" {
+			return label
+		}
+		return link
 	case "cite":
 		for _, item := range data {
 			item = strings.TrimSpace(item)
@@ -392,6 +461,173 @@ func genUIPayloadText(raw string) string {
 		}
 	}
 	return ""
+}
+
+func genUIBarePayloadPrefix(text string) bool {
+	text = strings.ToLower(strings.TrimLeft(text, " \t"))
+	if text == "" {
+		return false
+	}
+	if text[0] == '[' {
+		position := 1
+		for position < len(text) && (text[position] == ' ' || text[position] == '\t') {
+			position++
+		}
+		if position == len(text) {
+			return true
+		}
+		if text[position] != '"' {
+			return false
+		}
+		start := position + 1
+		remaining := text[start:]
+		if strings.HasPrefix("turn", remaining) || strings.HasPrefix(remaining, "turn") {
+			return true
+		}
+		for _, candidate := range genUIEntityNames {
+			if strings.HasPrefix(candidate, remaining) || strings.HasPrefix(remaining, candidate) {
+				return true
+			}
+		}
+		return false
+	}
+	if text[0] != '{' {
+		return false
+	}
+	position := 1
+	for position < len(text) && (text[position] == ' ' || text[position] == '\t') {
+		position++
+	}
+	if position == len(text) {
+		return true
+	}
+	if text[position] != '"' {
+		return false
+	}
+	start := position + 1
+	for _, candidate := range []string{"selections", "query", "layout"} {
+		remaining := text[start:]
+		if strings.HasPrefix(candidate, remaining) || strings.HasPrefix(remaining, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// genUIBalancedEnd returns the end-exclusive offset of one balanced JSON-like
+// array/object. It only runs after a narrow GenUI payload prefix is recognized.
+func genUIBalancedEnd(text string, limit int) int {
+	if len(text) == 0 || (text[0] != '[' && text[0] != '{') {
+		return -1
+	}
+	depth := 0
+	quote := byte(0)
+	end := len(text)
+	if limit > 0 && end > limit {
+		end = limit
+	}
+	for index := 0; index < end; index++ {
+		ch := text[index]
+		if quote != 0 {
+			if ch == '\\' {
+				index++
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+		} else if ch == '[' || ch == '{' {
+			depth++
+		} else if ch == ']' || ch == '}' {
+			depth--
+			if depth == 0 {
+				return index + 1
+			}
+			if depth < 0 {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+func genUIBarePayloadText(raw string) (string, bool) {
+	var value any
+	if json.Unmarshal([]byte(raw), &value) != nil {
+		return "", false
+	}
+	switch item := value.(type) {
+	case []any:
+		if len(item) >= 2 {
+			if typeName, ok := item[0].(string); ok {
+				if genUIEntityTypes[strings.ToLower(typeName)] {
+					if label, ok := item[1].(string); ok {
+						return strings.TrimSpace(label), true
+					}
+				}
+				if match := genUIEntityTokenPattern.FindStringSubmatch(typeName); match != nil {
+					title, _ := item[1].(string)
+					title = strings.TrimSpace(title)
+					if title == "" {
+						return "", true
+					}
+					description := ""
+					for _, extra := range item[2:] {
+						if object, ok := extra.(map[string]any); ok {
+							if text, ok := object["description"].(string); ok {
+								description = strings.TrimSpace(text)
+								break
+							}
+						}
+					}
+					result := "**" + title + "**"
+					if description != "" {
+						result += "\n\n" + description
+					}
+					return result, true
+				}
+			}
+		}
+	case map[string]any:
+		if rawSelections, exists := item["selections"]; exists {
+			selections, _ := rawSelections.([]any)
+			lines := []string{}
+			for _, rawPair := range selections {
+				pair, ok := rawPair.([]any)
+				if !ok || len(pair) < 2 {
+					continue
+				}
+				name, ok := pair[1].(string)
+				if ok && strings.TrimSpace(name) != "" {
+					lines = append(lines, "- "+strings.TrimSpace(name))
+				}
+			}
+			if len(lines) > 0 {
+				return strings.Join(lines, "\n"), true
+			}
+			return "", false
+		}
+		if query, exists := item["query"]; exists {
+			allowed := map[string]bool{"layout": true, "aspect_ratio": true, "query": true, "num_per_query": true, "render_as": true}
+			for key := range item {
+				if !allowed[key] {
+					return "", false
+				}
+			}
+			queries, ok := query.([]any)
+			if ok {
+				for _, rawQuery := range queries {
+					if _, ok := rawQuery.(string); !ok {
+						return "", false
+					}
+				}
+				return "", true
+			}
+		}
+	}
+	return "", false
 }
 
 func genUITagEnd(text string) (end int, name string, closeTag, dil, complete bool) {

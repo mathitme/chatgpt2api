@@ -44,6 +44,27 @@ func TestSanitizeGenUIEntitiesAndWidgets(t *testing.T) {
 	}
 }
 
+func TestSanitizeKeepsLinksAndReadableBarePayloads(t *testing.T) {
+	text := `<a href="https://example.com/article">原文链接</a> ` +
+		"\ue200url\ue202新闻来源\ue202https://example.com/news\ue201 " +
+		`{"selections":[["turn0product0","产品甲"],["turn0product1","产品乙"]]} ` +
+		`["people","Ada Lovelace","数学家"]`
+	want := `<a href="https://example.com/article">原文链接</a> 新闻来源 (https://example.com/news) - 产品甲` +
+		"\n- 产品乙 Ada Lovelace"
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("links and payloads = %q, want %q", got, want)
+	}
+}
+
+func TestSanitizeDILIndentAndEntityObject(t *testing.T) {
+	text := "<box>\n    <text>标题</text>\n    <text>正文</text>\n</box> " +
+		"\ue200entity\ue202{\"name\":\"Ada Lovelace\"}\ue201"
+	want := "\n标题\n正文\n Ada Lovelace"
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("indent and entity object = %q, want %q", got, want)
+	}
+}
+
 func TestGenUISanitizerHandlesSplitTokens(t *testing.T) {
 	sanitizer := NewGenUISanitizer()
 	chunks := []string{"前文{#ea", `ch ["甲","乙"] as x}<button>{x}</button>{/each}尾<te`, `xt title="继续"/>`}

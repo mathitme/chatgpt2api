@@ -23,7 +23,7 @@ func TestConversationPayloadUsesCurrentFields(t *testing.T) {
 			t.Fatalf("payload still contains non-current field %q", stale)
 		}
 	}
-	for _, key := range []string{"turn_attribution", "action", "messages", "model", "parent_message_id", "client_prepare_state", "supported_encodings", "genui_state_snapshots", "client_contextual_info", "timezone", "timezone_offset_min"} {
+	for _, key := range []string{"turn_attribution", "action", "messages", "model", "parent_message_id", "client_prepare_state", "force_use_sse", "supported_encodings", "genui_state_snapshots", "client_contextual_info", "timezone", "timezone_offset_min"} {
 		if _, ok := payload[key]; !ok {
 			t.Fatalf("payload missing field %q", key)
 		}
@@ -33,6 +33,9 @@ func TestConversationPayloadUsesCurrentFields(t *testing.T) {
 	}
 	if payload["force_use_search"] != true {
 		t.Fatal("search flag missing")
+	}
+	if payload["force_use_sse"] != true {
+		t.Fatal("SSE streaming flag missing")
 	}
 	hints, _ := payload["system_hints"].([]string)
 	if !containsString(hints, "search") || !containsString(hints, "picture_v2") {
@@ -54,6 +57,9 @@ func TestConversationPayloadUsesCurrentFields(t *testing.T) {
 func TestConversationPayloadOmitsEmptyHints(t *testing.T) {
 	api := &OpenAIBackendAPI{}
 	payload := api.conversationPayload([]map[string]any{{"role": "user", "content": "hi"}}, "auto", "", nil, false)
+	if payload["force_use_sse"] != true {
+		t.Fatal("normal text request should force upstream SSE streaming")
+	}
 	if _, ok := payload["system_hints"]; ok {
 		t.Fatal("system_hints should be omitted for a normal chat")
 	}
@@ -126,7 +132,7 @@ func TestConversationRequestShapeMatchesCapture(t *testing.T) {
 	if err := json.Unmarshal(data, &body); err != nil {
 		t.Fatal(err)
 	}
-	assertKeys(t, body, "turn_attribution", "action", "messages", "model", "parent_message_id", "timezone", "timezone_offset_min", "is_do_not_remember", "client_contextual_info", "local_function_names", "supported_encodings", "genui_state_snapshots", "client_prepare_state")
+	assertKeys(t, body, "turn_attribution", "action", "messages", "model", "parent_message_id", "timezone", "timezone_offset_min", "is_do_not_remember", "force_use_sse", "client_contextual_info", "local_function_names", "supported_encodings", "genui_state_snapshots", "client_prepare_state")
 	for _, forbidden := range []string{"conversation_mode", "system_hints", "supports_buffering", "force_parallel_switch", "paragen_cot_summary_display_override", "enable_message_followups"} {
 		if _, ok := body[forbidden]; ok {
 			t.Fatalf("normal text request should not contain %q", forbidden)

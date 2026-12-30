@@ -680,7 +680,9 @@ func (u *OpenAIBackendAPI) conversationPayload(messages []map[string]any, model 
 	if search && !containsString(hints, "search") {
 		hints = append(hints, "search")
 	}
-	payload := map[string]any{"turn_attribution": map[string]string{"turn_trigger": "composer"}, "action": "next", "messages": messages, "model": model, "parent_message_id": "client-created-root", "timezone": "Asia/Shanghai", "timezone_offset_min": -480, "is_do_not_remember": false, "client_contextual_info": map[string]any{"app_name": "chatgpt.com", "app_surface": "codex_browser", "has_web_push_capabilities": true, "web_push_notification_permission": "default"}, "local_function_names": []string{"local.continue_in_work"}, "supported_encodings": []string{"v1"}, "genui_state_snapshots": []any{}, "client_prepare_state": "success"}
+	// Accept: text/event-stream selects SSE framing; force_use_sse asks ChatGPT
+	// to send incremental text updates instead of one completed-message event.
+	payload := map[string]any{"turn_attribution": map[string]string{"turn_trigger": "composer"}, "action": "next", "messages": messages, "model": model, "parent_message_id": "client-created-root", "timezone": "Asia/Shanghai", "timezone_offset_min": -480, "is_do_not_remember": false, "force_use_sse": true, "client_contextual_info": map[string]any{"app_name": "chatgpt.com", "app_surface": "codex_browser", "has_web_push_capabilities": true, "web_push_notification_permission": "default"}, "local_function_names": []string{"local.continue_in_work"}, "supported_encodings": []string{"v1"}, "genui_state_snapshots": []any{}, "client_prepare_state": "success"}
 	if len(hints) > 0 {
 		payload["system_hints"] = hints
 	}
