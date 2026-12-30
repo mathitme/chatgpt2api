@@ -479,13 +479,7 @@ func genUIPayloadText(raw string) string {
 		}
 		return link
 	case "cite":
-		for _, item := range data {
-			item = strings.TrimSpace(item)
-			lower := strings.ToLower(item)
-			if item != "" && !strings.HasPrefix(lower, "turn") && !strings.HasPrefix(lower, "source") {
-				return item
-			}
-		}
+		return citationReferenceLinks(strings.Join(data, "\ue202"), "")
 	case "genui":
 		var value map[string]any
 		if json.Unmarshal([]byte(strings.Join(data, "\ue202")), &value) == nil {
@@ -507,6 +501,7 @@ func stripLooseGenUIFragments(line string) string {
 		}
 		return line
 	}
+	line = PreserveSearchCitationMarkers(line)
 	line = genUIOrphanHandlerTail.ReplaceAllString(line, "")
 	line = genUILooseAttributePattern.ReplaceAllString(line, "")
 	line = genUIOrphanComponentEnd.ReplaceAllString(line, "$1")
@@ -838,7 +833,10 @@ func genUITagText(raw, name string) string {
 		return "\n\n*"
 	}
 	if name == "cite" || name == "citation" || name == "source" || name == "sources" {
-		return ""
+		if !searchSourceReferenceTokenPattern.MatchString(raw) {
+			return ""
+		}
+		return citationReferenceLinks(raw, attributes["title"])
 	}
 	keys := []string{"message", "title"}
 	if strings.HasSuffix(strings.TrimSpace(raw), "/>") {

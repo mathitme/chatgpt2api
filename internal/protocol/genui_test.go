@@ -27,7 +27,7 @@ func TestSanitizeGenUIListAndChart(t *testing.T) {
 func TestSanitizeGenUIAnnotationsAndMarkdownCode(t *testing.T) {
 	text := "Repo: \ue200url\ue202basketikun/chatgpt2api\ue202https://github.com/basketikun/chatgpt2api\ue201 details \ue200cite\ue202turn0search0\ue201.`" +
 		`{#each ["A","B"] as x}<button>{x}</button>{/each}` + "\n```html\n<box><text>keep</text></box>\n```"
-	want := "Repo: [basketikun/chatgpt2api](<https://github.com/basketikun/chatgpt2api>) details.`" +
+	want := "Repo: [basketikun/chatgpt2api](<https://github.com/basketikun/chatgpt2api>) details [来源][turn0search0].`" +
 		`{#each ["A","B"] as x}<button>{x}</button>{/each}` + "\n```html\n<box><text>keep</text></box>\n```"
 	if got := SanitizeText(text); got != want {
 		t.Fatalf("annotations and code = %q, want %q", got, want)
@@ -38,7 +38,7 @@ func TestSanitizeGenUIEntitiesAndWidgets(t *testing.T) {
 	text := "The character is from \ue200entity\ue202Invincible\ue201, details \ue200cite\ue202turn0search0\ue201. " +
 		`<FollowUp label="继续回答"/><math block value="h_n=q_n\\times r_n"/>` +
 		` ["people","Ada Lovelace","mathematician"]`
-	want := "The character is from Invincible, details. 继续回答$$\nh_n=q_n\\times r_n\n$$ Ada Lovelace"
+	want := "The character is from Invincible, details [来源][turn0search0]. 继续回答$$\nh_n=q_n\\times r_n\n$$ Ada Lovelace"
 	if got := SanitizeText(text); got != want {
 		t.Fatalf("entities/widgets = %q, want %q", got, want)
 	}
@@ -74,9 +74,17 @@ risk+"请结合最新数据")}>提交，进一步分析
 color="success">已获谷歌官方确认
 ref="turn656313news18" title="Financial Times: AI model investigation"/>
 </指 +0.23%`
-	want := "12月25 等待基本面验证\n中长期\n\n1.16万成交额\n已获谷歌官方确认\n\n+0.23%"
+	want := "12月25 等待基本面验证\n中长期\n\n1.16万成交额\n已获谷歌官方确认\n[Financial Times: AI model investigation][turn656313news18]\n\n+0.23%"
 	if got := SanitizeText(text); got != want {
 		t.Fatalf("loose GenUI fragments = %q, want %q", got, want)
+	}
+}
+
+func TestSanitizeInlineGenUICitationTag(t *testing.T) {
+	text := `已确认。<cite refs={["turn656313news18"]} title="金融时报"/>后续分析。`
+	want := `已确认。[金融时报][turn656313news18]后续分析。`
+	if got := SanitizeText(text); got != want {
+		t.Fatalf("citation tag = %q, want %q", got, want)
 	}
 }
 

@@ -132,9 +132,9 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
 		raw, clean := "", ""
-		genUIMarkerWindow := ""
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
+		genUIMarkerWindow := ""
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			raw += value
 			if !genUIDeduper.enabled {
@@ -148,7 +148,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				}
 			}
 			if search {
-				next := protocol.CleanSearchText(raw)
+				next := protocol.PreserveSearchCitationMarkers(protocol.CleanSearchText(raw))
 				if !strings.HasPrefix(next, clean) {
 					return nil
 				}
@@ -157,9 +157,15 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				if value == "" {
 					return nil
 				}
+			} else {
+				value = protocol.PreserveSearchCitationMarkers(value)
 			}
 			cleaned := sanitizer.Feed(value)
 			cleaned = dedupeVisibleDelta(output.String(), cleaned)
+			if genUIDeduper.enabled && !genUIDeduper.inFence && !strings.Contains(cleaned, "```") {
+				cleaned = dedupeInternalRepeatedOverlap(cleaned)
+				cleaned = dedupeAdjacentParagraphs(cleaned)
+			}
 			cleaned = genUIDeduper.Feed(cleaned)
 			if cleaned != "" {
 				emitted = true
@@ -173,6 +179,10 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		if err == nil {
 			if tail := sanitizer.Flush(); tail != "" {
 				tail = dedupeVisibleDelta(output.String(), tail)
+				if genUIDeduper.enabled && !genUIDeduper.inFence && !strings.Contains(tail, "```") {
+					tail = dedupeInternalRepeatedOverlap(tail)
+					tail = dedupeAdjacentParagraphs(tail)
+				}
 				tail = genUIDeduper.Feed(tail)
 				output.WriteString(tail)
 				if delta != nil {
@@ -194,10 +204,14 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				if sourceErr != nil {
 					callLog.Add("搜索来源提取失败", map[string]any{"error": sourceErr.Error()})
 				} else {
-					sourceLinks := protocol.SearchSourceLinks(protocol.ExtractSearchSources(detail), output.String(), raw)
+					sources := protocol.ExtractSearchSources(detail)
+					sourceLinks := protocol.SearchCitationDefinitions(sources, raw)
+					if sourceLinks == "" {
+						sourceLinks = protocol.SearchSourceLinks(sources, output.String(), raw)
+					}
 					if sourceLinks != "" {
 						output.WriteString(sourceLinks)
-						callLog.Add("已提取搜索来源", map[string]any{"source_count": strings.Count(sourceLinks, "\n- ")})
+						callLog.Add("已提取搜索来源", map[string]any{"source_count": strings.Count(sourceLinks, "]:")})
 						if delta != nil {
 							if err := delta(sourceLinks); err != nil {
 								return output.String(), err
@@ -260,7 +274,89 @@ func dedupeVisibleDelta(already, delta string) string {
 			return delta[overlap:]
 		}
 	}
+	trimmed := strings.TrimLeft(delta, "\r\n")
+	if trimmed != delta {
+		for overlap := max; overlap >= 24; overlap-- {
+			if !utf8.ValidString(already[len(already)-overlap:]) || !utf8.ValidString(trimmed[:overlap]) {
+				continue
+			}
+			if already[len(already)-overlap:] == trimmed[:overlap] {
+				return trimmed[overlap:]
+			}
+		}
+	}
 	return delta
+}
+
+func dedupeAdjacentParagraphs(text string) string {
+	parts := strings.Split(text, "\n\n")
+	if len(parts) < 2 {
+		return text
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if len(trimmed) >= 48 && len(out) > 0 && trimmed == strings.TrimSpace(out[len(out)-1]) {
+			continue
+		}
+		out = append(out, part)
+	}
+	return strings.Join(out, "\n\n")
+}
+
+func dedupeInternalRepeatedOverlap(text string) string {
+	for pass := 0; pass < 8 && len(text) >= 36; pass++ {
+		removed := false
+		for gapStart := 0; gapStart < len(text); {
+			r, size := utf8.DecodeRuneInString(text[gapStart:])
+			if size <= 0 {
+				break
+			}
+			if !strings.ContainsRune(" \t\r\n", r) {
+				gapStart += size
+				continue
+			}
+			gapEnd := gapStart + size
+			for gapEnd < len(text) {
+				next, nextSize := utf8.DecodeRuneInString(text[gapEnd:])
+				if !strings.ContainsRune(" \t\r\n", next) {
+					break
+				}
+				gapEnd += nextSize
+			}
+			left, right := text[:gapStart], text[gapEnd:]
+			maxOverlap := len(left)
+			if len(right) < maxOverlap {
+				maxOverlap = len(right)
+			}
+			if maxOverlap > 512 {
+				maxOverlap = 512
+			}
+			for overlap := maxOverlap; overlap >= 18; overlap-- {
+				leftSuffix, rightPrefix := left[len(left)-overlap:], right[:overlap]
+				if !utf8.ValidString(leftSuffix) || !utf8.ValidString(rightPrefix) || leftSuffix != rightPrefix {
+					continue
+				}
+				if overlap < len(right) {
+					after, _ := utf8.DecodeRuneInString(right[overlap:])
+					if after != '\n' && after != '\r' && after != '\t' && after != ' ' && !strings.ContainsRune("，。；：！？.!?,;:)」』】", after) {
+						continue
+					}
+				}
+				text = left + text[gapStart:gapEnd] + right[overlap:]
+				removed = true
+				break
+			}
+			if removed {
+				break
+			}
+			gapStart = gapEnd
+		}
+		if !removed {
+			break
+		}
+	}
+	return text
 }
 
 func (s *AIService) PrepareMessages(messages []map[string]any) []map[string]any {

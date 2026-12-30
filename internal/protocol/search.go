@@ -15,6 +15,10 @@ var digitsPattern = regexp.MustCompile(`^\d+$`)
 var searchURLPattern = regexp.MustCompile(`https?://[^\s)>]+`)
 var searchCitationMarkerPattern = regexp.MustCompile(`(?i)(?:<\s*(?:cite|citation|source|sources)\b|\brefs?\s*=\s*["']?turn\d+[a-z]*\d+)`)
 var searchSourceReferencePattern = regexp.MustCompile(`(?i)^turn\d+[a-z]*\d+$`)
+var searchSourceReferenceTokenPattern = regexp.MustCompile(`(?i)turn\d+[a-z]*\d+`)
+var searchCitationTagPattern = regexp.MustCompile(`(?is)<\s*(?:cite|citation|source|sources)\b[^>]*?/?>`)
+var searchLooseCitationPattern = regexp.MustCompile(`(?is)\brefs?\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+title\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))?\s*/?>`)
+var searchCitationTitlePattern = regexp.MustCompile(`(?is)\btitle\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 
 type SearchSource struct {
 	Reference string
@@ -51,6 +55,9 @@ func CleanSearchText(text string) string {
 			}
 			return link
 		}
+		if kind == "cite" {
+			return citationReferenceLinks(strings.Join(parts, "\ue202"), "")
+		}
 		for _, part := range parts {
 			lower := strings.ToLower(part)
 			if part != "" && !strings.HasPrefix(lower, "turn") && !strings.HasPrefix(lower, "source") && !digitsPattern.MatchString(part) {
@@ -61,6 +68,103 @@ func CleanSearchText(text string) string {
 	})
 	text = unfinishedSearchAnnotationPattern.ReplaceAllString(text, "")
 	return strings.TrimSpace(searchPunctuationPattern.ReplaceAllString(text, "$1"))
+}
+
+// PreserveSearchCitationMarkers turns citation-only markup into Markdown
+// reference links. Definitions are added after the streamed text completes.
+func PreserveSearchCitationMarkers(text string) string {
+	text = searchAnnotationPattern.ReplaceAllStringFunc(text, func(annotation string) string {
+		body := strings.TrimSuffix(strings.TrimPrefix(annotation, "\ue200"), "\ue201")
+		parts := strings.Split(body, "\ue202")
+		if len(parts) == 0 || !strings.EqualFold(strings.TrimSpace(parts[0]), "cite") {
+			return annotation
+		}
+		return citationReferenceLinks(body, "")
+	})
+	text = searchCitationTagPattern.ReplaceAllStringFunc(text, func(tag string) string {
+		if !searchSourceReferenceTokenPattern.MatchString(tag) {
+			return tag
+		}
+		return citationReferenceLinks(tag, citationTitle(tag))
+	})
+	return searchLooseCitationPattern.ReplaceAllStringFunc(text, func(marker string) string {
+		if !searchSourceReferenceTokenPattern.MatchString(marker) {
+			return marker
+		}
+		return citationReferenceLinks(marker, citationTitle(marker))
+	})
+}
+
+// SearchCitationDefinitions emits definitions only for references present in
+// the answer, keeping links close to their claims in Markdown renderers.
+func SearchCitationDefinitions(sources []SearchSource, raw string) string {
+	byReference := make(map[string]SearchSource, len(sources))
+	for _, source := range sources {
+		if source.Reference != "" {
+			byReference[strings.ToLower(source.Reference)] = source
+		}
+	}
+	lines := make([]string, 0, len(sources))
+	seen := make(map[string]bool)
+	for _, reference := range searchSourceReferenceTokenPattern.FindAllString(raw, -1) {
+		key := strings.ToLower(reference)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		source, ok := byReference[key]
+		if !ok {
+			continue
+		}
+		link := cleanSearchURL(source.URL)
+		if link == "" {
+			continue
+		}
+		line := "[" + reference + "]: <" + markdownSearchDestination(link) + ">"
+		if title := strings.TrimSpace(source.Title); title != "" {
+			title = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\n", " ", "\r", " ").Replace(title)
+			line += ` "` + title + `"`
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n\n" + strings.Join(lines, "\n")
+}
+
+func citationReferenceLinks(value, title string) string {
+	references := searchSourceReferenceTokenPattern.FindAllString(value, -1)
+	if len(references) == 0 {
+		return ""
+	}
+	label := strings.TrimSpace(title)
+	if label == "" {
+		label = "来源"
+	}
+	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(label)
+	seen := make(map[string]bool)
+	links := make([]string, 0, len(references))
+	for _, reference := range references {
+		key := strings.ToLower(reference)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		links = append(links, "["+label+"]["+reference+"]")
+	}
+	return strings.Join(links, " ")
+}
+
+func citationTitle(value string) string {
+	match := searchCitationTitlePattern.FindStringSubmatch(value)
+	if len(match) < 3 {
+		return ""
+	}
+	if match[1] != "" {
+		return match[1]
+	}
+	return match[2]
 }
 
 // HasSearchCitationMarker reports whether the raw upstream text refers to

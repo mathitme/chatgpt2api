@@ -59,3 +59,11 @@ func TestGenUIStreamDeduperKeepsRepeatedCodeLines(t *testing.T) {
 		t.Fatalf("GenUI dedupe changed fenced code: %q", got)
 	}
 }
+
+func TestDedupeInternalRepeatedOverlap(t *testing.T) {
+	text := "前文说明这一段需要保留。\n\n这是被重复插入的完整段落，应该只保留一次。 这是被重复插入的完整段落，应该只保留一次。\n\n后续内容。"
+	want := "前文说明这一段需要保留。\n\n这是被重复插入的完整段落，应该只保留一次。\n\n后续内容。"
+	if got := dedupeInternalRepeatedOverlap(text); got != want {
+		t.Fatalf("internal overlap dedupe = %q, want %q", got, want)
+	}
+}

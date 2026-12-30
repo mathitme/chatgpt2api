@@ -68,6 +68,30 @@ func TestSearchSourceLinksMatchesTurnReference(t *testing.T) {
 	}
 }
 
+func TestPreserveSearchCitationMarkers(t *testing.T) {
+	for input, want := range map[string]string{
+		"claim \ue200cite\ue202turn0search1\ue201":                          "claim [来源][turn0search1]",
+		`claim <Cite refs={["turn656313news18"]} title="Financial Times"/>`: `claim [Financial Times][turn656313news18]`,
+		`claim ref="turn656313news19" title="Reuters"/>`:                    `[Reuters][turn656313news19]`,
+	} {
+		if got := PreserveSearchCitationMarkers(input); got != want {
+			t.Errorf("PreserveSearchCitationMarkers(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestSearchCitationDefinitionsOnlyUseReferencedSources(t *testing.T) {
+	sources := []SearchSource{
+		{Reference: "turn0search1", Title: "Official release", URL: "https://example.com/release"},
+		{Reference: "turn0search2", Title: "Other result", URL: "https://example.com/other"},
+	}
+	got := SearchCitationDefinitions(sources, `claim \ue200cite\ue202turn0search1\ue201`)
+	want := "\n\n[turn0search1]: <https://example.com/release> \"Official release\""
+	if got != want {
+		t.Fatalf("citation definitions = %q, want %q", got, want)
+	}
+}
+
 func TestHasSearchCitationMarker(t *testing.T) {
 	for _, text := range []string{
 		"\ue200cite\ue202turn0search1\ue201",
