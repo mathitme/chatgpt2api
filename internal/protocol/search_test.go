@@ -72,7 +72,7 @@ func TestPreserveSearchCitationMarkers(t *testing.T) {
 	for input, want := range map[string]string{
 		"claim \ue200cite\ue202turn0search1\ue201":                          "claim [来源][turn0search1]",
 		`claim <Cite refs={["turn656313news18"]} title="Financial Times"/>`: `claim [Financial Times][turn656313news18]`,
-		`claim ref="turn656313news19" title="Reuters"/>`:                    `[Reuters][turn656313news19]`,
+		`claim ref="turn656313news19" title="Reuters"/>`:                    `claim [Reuters][turn656313news19]`,
 	} {
 		if got := PreserveSearchCitationMarkers(input); got != want {
 			t.Errorf("PreserveSearchCitationMarkers(%q) = %q, want %q", input, got, want)

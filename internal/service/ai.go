@@ -343,7 +343,7 @@ func dedupeInternalRepeatedOverlap(text string) string {
 						continue
 					}
 				}
-				text = left + text[gapStart:gapEnd] + right[overlap:]
+				text = left + right[overlap:]
 				removed = true
 				break
 			}
