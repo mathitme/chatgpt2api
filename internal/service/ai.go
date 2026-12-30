@@ -136,6 +136,8 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		searchTail := ""
 		var searchSources []protocol.SearchSource
 		var searchDetail map[string]any
+		var liveSourcesMu sync.RWMutex
+		var liveSources []protocol.SearchSource
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
 		genUIDeduper.Enable(output.String())
@@ -147,9 +149,16 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				value = visibleDelta
 				clean = next
 				if delta != nil {
+					liveSourcesMu.RLock()
+					availableSources := liveSources
+					liveSourcesMu.RUnlock()
 					// Keep the body streaming while source metadata is fetched. The
 					// source list appended after completion supplies clickable URLs.
-					value = protocol.StripSearchCitationReferences(value)
+					if len(availableSources) > 0 {
+						value = protocol.ResolveSearchCitationLinks(value, availableSources)
+					} else {
+						value = protocol.StripSearchCitationReferences(value)
+					}
 					searchTail = ""
 				} else if searchTail != "" {
 					searchTail += value
@@ -178,6 +187,35 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				if delta != nil {
 					return delta(cleaned)
 				}
+			}
+			return nil
+		}, func(id string) error {
+			if search && id != "" {
+				go func() {
+					deadline := time.NewTimer(12 * time.Second)
+					defer deadline.Stop()
+					poll := time.NewTicker(250 * time.Millisecond)
+					defer poll.Stop()
+					for {
+						detail, sourceErr := client.SearchConversation(ctx, id)
+						if sourceErr == nil {
+							sources := protocol.ExtractSearchSources(detail)
+							if len(sources) > 0 {
+								liveSourcesMu.Lock()
+								liveSources = sources
+								liveSourcesMu.Unlock()
+								return
+							}
+						}
+						select {
+						case <-ctx.Done():
+							return
+						case <-deadline.C:
+							return
+						case <-poll.C:
+						}
+					}
+				}()
 			}
 			return nil
 		})
