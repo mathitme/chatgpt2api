@@ -1,5 +1,25 @@
 # AGENTS.md
 
+## 代码分支与运行目录
+
+- 代码仓库只保留一份，功能开发在 `develop` 分支进行，生产发布进入 `main` 并创建版本 tag。
+- 运行数据放在仓库外的 `/home/admin/apps/chatgpt2api-runtime/`，避免数据库、上传文件和运行日志污染 Git 工作区。
+- 8010 是生产实例，使用 `/home/admin/apps/chatgpt2api-runtime/prod/` 的 `data/` 与 `config.yaml`。
+- 8011 是迭代实例，使用 `/home/admin/apps/chatgpt2api-runtime/dev/` 的 `data/` 与 `config.yaml`。
+- 8010 和 8011 必须使用独立数据库、账号集合和上传目录。两个实例可以使用相同的管理员密钥，但不能挂载同一份运行数据。
+- 生产与迭代服务都固定到 Docker 镜像 digest。测试通过后才更新 8010 的 systemd 用户服务；开发中的镜像只更新 8011。
+- 服务统一使用 `systemctl --user` 管理。修改服务配置后先执行 `systemctl --user daemon-reload`，再按目标实例重启。
+- 生产数据库迁移或账号迁移前，先把数据库和账号源文件备份到 `/home/admin/apps/chatgpt2api-backups/<timestamp>/`。
+- Python 版本已淘汰，不再作为生产或迭代服务启动。旧 Python 数据只作为迁移备份来源保留。
+
+推荐流程：
+
+1. 从 `develop` 分支修改代码，并通过本地轻量检查和 GitHub Actions 测试。
+2. 将开发镜像部署到 8011，验证流式输出、搜索链接、公式、GenUI 和账号调用。
+3. 通过 PR 将 `develop` 合并到 `main`，更新 `VERSION` 和 `CHANGELOG.md`，创建版本 tag。
+4. 使用新 tag 构建镜像，固定 digest 后部署 8010。
+5. 部署后检查两个服务的 `/version`、端口、账号数量和 systemd 状态。
+
 ## 前端（`web/`）
 
 - 无构建的 HTML + CSS + JS 三文件：daisyUI 5 提供组件样式，Alpine.js 负责交互。`index.html` 放外壳与各页面模板 `<template id="page-<名>">`，`index.css` 放 Token 与样式，`index.js` 放请求、通用函数、Web Components 与页面组件。
