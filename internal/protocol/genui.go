@@ -512,7 +512,7 @@ func stripOrphanCJKClose(line string) string {
 		if strings.HasPrefix(line[index:], "</") {
 			rest := line[index+2:]
 			r, size := utf8.DecodeRuneInString(rest)
-			if size > 0 && unicode.Is(unicode.Han, r) {
+			if size > 0 && isCJKComponentRune(r) {
 				end, count := index+2+size, 1
 				for end < len(line) && count < 8 {
 					r, size = utf8.DecodeRuneInString(line[end:])
@@ -536,6 +536,10 @@ func stripOrphanCJKClose(line string) string {
 		index += size
 	}
 	return line
+}
+
+func isCJKComponentRune(r rune) bool {
+	return r >= 0x3400 && r <= 0x4DBF || r >= 0x4E00 && r <= 0x9FFF || r >= 0xF900 && r <= 0xFAFF || r >= 0x20000 && r <= 0x2FA1F
 }
 
 func genUIBarePayloadPrefix(text string) bool {
