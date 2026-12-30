@@ -181,7 +181,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 						if len(sources) > 0 {
 							value = protocol.ResolveSearchCitationLinks(pendingStreamCitation, sources)
 						} else {
-							value = ""
+							value = pendingStreamCitation + value
 						}
 						pendingStreamCitation = ""
 					} else if prefix, reference, suffix, ok := protocol.SplitSearchCitationReference(value); ok {
@@ -190,6 +190,9 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 						sources := currentSources()
 						if len(sources) > 0 {
 							value += protocol.ResolveSearchCitationLinks(pendingStreamCitation, sources)
+							pendingStreamCitation = ""
+						} else {
+							value += pendingStreamCitation
 							pendingStreamCitation = ""
 						}
 					}
