@@ -191,7 +191,11 @@ func ResolveSearchCitationLinks(text string, sources []SearchSource) string {
 		if link == "" {
 			return value
 		}
-		return "[" + match[1] + "](" + markdownSearchDestination(link) + ")"
+		label := match[1]
+		if strings.TrimSpace(label) == "来源" && strings.TrimSpace(source.Title) != "" {
+			label = source.Title
+		}
+		return "[" + label + "](" + markdownSearchDestination(link) + ")"
 	})
 }
 

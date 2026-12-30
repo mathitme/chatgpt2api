@@ -103,6 +103,14 @@ func TestGenUILinkCitationResolvesInlineAndSkipsFallbackList(t *testing.T) {
 	}
 }
 
+func TestResolveSearchCitationLinksUsesSourceTitleForGenericLabel(t *testing.T) {
+	sources := []SearchSource{{Reference: "turn0search0", Title: "Official release", URL: "https://example.com/release"}}
+	got := ResolveSearchCitationLinks("见 [来源][turn0search0]。", sources)
+	if want := "见 [Official release](https://example.com/release)。"; got != want {
+		t.Fatalf("generic citation label = %q, want %q", got, want)
+	}
+}
+
 func TestSearchCitationDefinitionsOnlyUseReferencedSources(t *testing.T) {
 	sources := []SearchSource{
 		{Reference: "turn0search1", Title: "Official release", URL: "https://example.com/release"},

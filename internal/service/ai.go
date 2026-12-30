@@ -143,11 +143,8 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			raw += value
 			if search || citationMode || protocol.HasSearchCitationMarker(raw) {
 				citationMode = true
-				next := protocol.PreserveSearchCitationMarkers(protocol.CleanSearchText(raw))
-				if !strings.HasPrefix(next, clean) {
-					return nil
-				}
-				value = strings.TrimPrefix(next, clean)
+				next, visibleDelta := searchStreamVisibleDelta(raw, clean, value)
+				value = visibleDelta
 				clean = next
 				if searchTail != "" {
 					searchTail += value
@@ -283,6 +280,18 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		callLog.Save("调用完成", "success", map[string]any{"account_email": email, "conversation_id": conversationID})
 	}
 	return output.String(), err
+}
+
+// searchStreamVisibleDelta keeps a transformed search stream append-only. The
+// cumulative citation rewrite can change an earlier reference after its source
+// metadata arrives; dropping the current chunk on that mismatch truncates the
+// rest of the answer. Preserve the incoming chunk and continue accumulating it.
+func searchStreamVisibleDelta(raw, clean, incoming string) (string, string) {
+	next := protocol.PreserveSearchCitationMarkers(protocol.CleanSearchText(raw))
+	if strings.HasPrefix(next, clean) {
+		return next, strings.TrimPrefix(next, clean)
+	}
+	return next, protocol.PreserveSearchCitationMarkers(incoming)
 }
 
 // dedupeVisibleDelta protects downstream SSE clients from an upstream stream

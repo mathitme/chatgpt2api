@@ -20,6 +20,15 @@ func TestDedupeVisibleDeltaKeepsShortNaturalOverlap(t *testing.T) {
 	}
 }
 
+func TestSearchStreamVisibleDeltaKeepsChunkAfterCitationRewrite(t *testing.T) {
+	clean := "前文 [来源][turn0search0]"
+	raw := "前文 <Cite refs={[\"turn0search0\"]}/> 后续正文"
+	next, delta := searchStreamVisibleDelta(raw, clean, " 后续正文")
+	if next == "" || delta != " 后续正文" {
+		t.Fatalf("search stream delta = %q / %q", next, delta)
+	}
+}
+
 func TestGenUIStreamDeduperDropsRepeatedLongLine(t *testing.T) {
 	line := "This complete explanation is repeated after its rendered GenUI fallback and should only appear once."
 	deduper := newGenUIStreamDeduper()
