@@ -26,3 +26,6 @@ debug
 .claude
 artifacts
 .DS_Store
+
+# Runtime data and deployment backups
+runtime/

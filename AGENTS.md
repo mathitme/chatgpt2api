@@ -3,13 +3,13 @@
 ## 代码分支与运行目录
 
 - 代码仓库只保留一份，功能开发在 `develop` 分支进行，生产发布进入 `main` 并创建版本 tag。
-- 运行数据放在仓库外的 `/home/admin/apps/chatgpt2api-runtime/`，避免数据库、上传文件和运行日志污染 Git 工作区。
-- 8010 是生产实例，使用 `/home/admin/apps/chatgpt2api-runtime/prod/` 的 `data/` 与 `config.yaml`。
-- 8011 是迭代实例，使用 `/home/admin/apps/chatgpt2api-runtime/dev/` 的 `data/` 与 `config.yaml`。
+- 运行数据集中在仓库的 `runtime/` 子目录，该目录已加入 `.gitignore`，避免数据库、上传文件和运行日志进入 Git。
+- 8010 是生产实例，使用 `/home/admin/apps/chatgpt2api/runtime/prod/` 的 `data/` 与 `config.yaml`。
+- 8011 是迭代实例，使用 `/home/admin/apps/chatgpt2api/runtime/dev/` 的 `data/` 与 `config.yaml`。
 - 8010 和 8011 必须使用独立数据库、账号集合和上传目录。两个实例可以使用相同的管理员密钥，但不能挂载同一份运行数据。
 - 生产与迭代服务都固定到 Docker 镜像 digest。测试通过后才更新 8010 的 systemd 用户服务；开发中的镜像只更新 8011。
 - 服务统一使用 `systemctl --user` 管理。修改服务配置后先执行 `systemctl --user daemon-reload`，再按目标实例重启。
-- 生产数据库迁移或账号迁移前，先把数据库和账号源文件备份到 `/home/admin/apps/chatgpt2api-backups/<timestamp>/`。
+- 生产数据库迁移或账号迁移前，先把数据库和账号源文件备份到 `/home/admin/apps/chatgpt2api/runtime/backups/<timestamp>/`。
 - Python 版本已淘汰，不再作为生产或迭代服务启动。旧 Python 数据只作为迁移备份来源保留。
 
 推荐流程：
