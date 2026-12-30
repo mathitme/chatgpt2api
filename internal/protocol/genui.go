@@ -107,6 +107,9 @@ func (s *GenUISanitizer) drain(eof bool) string {
 		if lineEnd >= 0 {
 			line = s.buf[:lineEnd]
 		}
+		if !eof && lineEnd < 0 && !s.inFence && !s.inCode && hasOrphanCJKClose(line) {
+			break
+		}
 		if !eof && lineEnd < 0 && !s.inFence && !s.inCode && genUIAttributePrefixPattern.MatchString(line) {
 			break
 		}
@@ -536,6 +539,19 @@ func stripOrphanCJKClose(line string) string {
 		index += size
 	}
 	return line
+}
+
+func hasOrphanCJKClose(line string) bool {
+	for index := 0; index+2 < len(line); index++ {
+		if !strings.HasPrefix(line[index:], "</") {
+			continue
+		}
+		r, _ := utf8.DecodeRuneInString(line[index+2:])
+		if isCJKComponentRune(r) {
+			return true
+		}
+	}
+	return false
 }
 
 func isCJKComponentRune(r rune) bool {
