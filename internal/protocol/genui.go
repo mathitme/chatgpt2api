@@ -37,7 +37,7 @@ var (
 	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
 	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
 	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
-	genUIOrphanCJKClose         = regexp.MustCompile(`</[\p{Han}]{1,8}(?=\s|$|>)`)
+	genUIOrphanCJKClose         = regexp.MustCompile(`</[\p{Han}]{1,8}`)
 	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
 	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
