@@ -136,12 +136,38 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		searchTail := ""
 		var searchSources []protocol.SearchSource
 		var searchDetail map[string]any
-		searchSourcesReady := make(chan []protocol.SearchSource, 1)
+		var sourceMu sync.RWMutex
+		sourcesByReference := map[string]protocol.SearchSource{}
 		pendingStreamCitation := ""
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
 		genUIDeduper.Enable(output.String())
-		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
+		eventCallback := func(event map[string]any) {
+			if !search {
+				return
+			}
+			for _, source := range protocol.ExtractSearchSources(event) {
+				if source.Reference == "" || source.URL == "" {
+					continue
+				}
+				sourceMu.Lock()
+				current, exists := sourcesByReference[strings.ToLower(source.Reference)]
+				if !exists || current.URL == "" || current.Title == "" {
+					sourcesByReference[strings.ToLower(source.Reference)] = source
+				}
+				sourceMu.Unlock()
+			}
+		}
+		currentSources := func() []protocol.SearchSource {
+			sourceMu.RLock()
+			defer sourceMu.RUnlock()
+			result := make([]protocol.SearchSource, 0, len(sourcesByReference))
+			for _, source := range sourcesByReference {
+				result = append(result, source)
+			}
+			return result
+		}
+		conversationID, err = client.StartConversationWithEventCallback(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			raw += value
 			if search || citationMode || protocol.HasSearchCitationMarker(raw) {
 				citationMode = true
@@ -151,20 +177,21 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				if delta != nil {
 					if pendingStreamCitation != "" {
 						pendingStreamCitation += value
-						value = ""
+						sources := currentSources()
+						if len(sources) > 0 {
+							value = protocol.ResolveSearchCitationLinks(pendingStreamCitation, sources)
+							pendingStreamCitation = ""
+						} else {
+							value = ""
+						}
 					} else if prefix, reference, suffix, ok := protocol.SplitSearchCitationReference(value); ok {
 						pendingStreamCitation = reference + suffix
 						value = prefix
-						select {
-						case sources := <-searchSourcesReady:
-							if len(sources) > 0 {
-								searchSources = sources
-								value += protocol.ResolveSearchCitationLinks(pendingStreamCitation, sources)
-							} else {
-								value += pendingStreamCitation
-							}
+						sources := currentSources()
+						if len(sources) > 0 {
+							value += protocol.ResolveSearchCitationLinks(pendingStreamCitation, sources)
 							pendingStreamCitation = ""
-						case <-time.After(1200 * time.Millisecond):
+						} else {
 							value += pendingStreamCitation
 							pendingStreamCitation = ""
 						}
@@ -198,30 +225,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				}
 			}
 			return nil
-		}, func(id string) error {
-			if search && id != "" {
-				go func() {
-					for attempt := 0; attempt < 5; attempt++ {
-						detail, sourceErr := client.SearchConversation(ctx, id)
-						if sourceErr == nil {
-							sources := protocol.ExtractSearchSources(detail)
-							if len(sources) > 0 {
-								searchSourcesReady <- sources
-								return
-							}
-						}
-						select {
-						case <-ctx.Done():
-							searchSourcesReady <- nil
-							return
-						case <-time.After(300 * time.Millisecond):
-						}
-					}
-					searchSourcesReady <- nil
-				}()
-			}
-			return nil
-		})
+		}, nil, eventCallback)
 		if err == nil {
 			if conversationID != "" && (search || protocol.HasSearchCitationMarker(raw)) {
 				searchDetail, err = client.SearchConversation(ctx, conversationID)

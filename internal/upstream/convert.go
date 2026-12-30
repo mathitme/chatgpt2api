@@ -119,6 +119,10 @@ func readConversationSSEWithTextRequirement(reader io.Reader, delta func(string)
 // the stream, so callers that need to address that message afterwards (speech
 // synthesis) can skip a second round trip to fetch the conversation.
 func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, requireText bool, createdCallbacks ...func(string) error) (string, string, error) {
+	return readConversationSSEWithMessageEvents(reader, delta, requireText, nil, createdCallbacks...)
+}
+
+func readConversationSSEWithMessageEvents(reader io.Reader, delta func(string) error, requireText bool, eventCallback func(map[string]any), createdCallbacks ...func(string) error) (string, string, error) {
 	var captureFile *os.File
 	if captureDir := strings.TrimSpace(os.Getenv("CHATGPT2API_UPSTREAM_SSE_CAPTURE_DIR")); captureDir != "" {
 		if err := os.MkdirAll(captureDir, 0o700); err == nil {
@@ -158,6 +162,9 @@ func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, 
 		if json.Unmarshal([]byte(value), &event) != nil {
 			eventCounts["invalid_json"]++
 			continue
+		}
+		if eventCallback != nil {
+			eventCallback(event)
 		}
 		eventType, _ := event["type"].(string)
 		if eventType == "" {

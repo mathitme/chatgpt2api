@@ -288,6 +288,11 @@ func (u *OpenAIBackendAPI) StartConversation(ctx context.Context, messages []map
 	return u.startConversation(ctx, messages, model, effort, hints, search, requireText, delta, created)
 }
 
+func (u *OpenAIBackendAPI) StartConversationWithEventCallback(ctx context.Context, messages []map[string]any, model string, effort string, hints []string, search bool, delta func(string) error, created func(string) error, event func(map[string]any)) (string, error) {
+	conversationID, _, err := u.startConversationWithMessageEvent(ctx, messages, model, effort, hints, search, true, delta, created, event)
+	return conversationID, err
+}
+
 // startConversation posts a new turn. Pass requireText=false for flows that only
 // need the conversation id — the model may complete the turn without streaming
 // plain assistant text, for example when it reports file paths instead.
@@ -299,6 +304,10 @@ func (u *OpenAIBackendAPI) startConversation(ctx context.Context, messages []map
 // startConversationWithMessage also returns the assistant message id, letting
 // callers address that message without fetching the conversation again.
 func (u *OpenAIBackendAPI) startConversationWithMessage(ctx context.Context, messages []map[string]any, model string, effort string, hints []string, search bool, requireText bool, delta func(string) error, created func(string) error) (string, string, error) {
+	return u.startConversationWithMessageEvent(ctx, messages, model, effort, hints, search, requireText, delta, created, nil)
+}
+
+func (u *OpenAIBackendAPI) startConversationWithMessageEvent(ctx context.Context, messages []map[string]any, model string, effort string, hints []string, search bool, requireText bool, delta func(string) error, created func(string) error, event func(map[string]any)) (string, string, error) {
 	if err := u.bootstrap(ctx); err != nil {
 		return "", "", err
 	}
@@ -361,7 +370,7 @@ func (u *OpenAIBackendAPI) startConversationWithMessage(ctx context.Context, mes
 		return "", "", err
 	}
 	defer response.Body.Close()
-	return readConversationSSEWithMessage(response.Body, delta, requireText, created)
+	return readConversationSSEWithMessageEvents(response.Body, delta, requireText, event, created)
 }
 
 // prepareConversation 在发起对话前换取 conduit token。
