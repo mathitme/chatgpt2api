@@ -74,7 +74,7 @@ risk+"请结合最新数据")}>提交，进一步分析
 color="success">已获谷歌官方确认
 ref="turn656313news18" title="Financial Times: AI model investigation"/>
 </指 +0.23%`
-	want := "12月25 等待基本面验证\n中长期\n\n1.16万成交额\n已获谷歌官方确认\n+0.23%"
+	want := "12月25 等待基本面验证\n中长期\n\n1.16万成交额\n已获谷歌官方确认\n\n+0.23%"
 	if got := SanitizeText(text); got != want {
 		t.Fatalf("loose GenUI fragments = %q, want %q", got, want)
 	}

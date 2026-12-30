@@ -33,7 +33,7 @@ func TestExtractSearchSourcesFromConversationMetadata(t *testing.T) {
 	if len(sources) != 2 || sources[0].Title != "Official release" || sources[1].Title != "Policy notice" {
 		t.Fatalf("sources = %#v", sources)
 	}
-	got := SearchSourceLinks(sources, "正文没有链接")
+	got := SearchSourceLinks(sources, "正文没有链接", "")
 	want := "\n\n来源：\n- [Official release](<https://example.com/release>)\n- [Policy notice](<https://example.gov/policy>)"
 	if got != want {
 		t.Fatalf("source links = %q, want %q", got, want)
@@ -42,8 +42,29 @@ func TestExtractSearchSourcesFromConversationMetadata(t *testing.T) {
 
 func TestSearchSourceLinksAvoidsDuplicateMarkdownLinks(t *testing.T) {
 	sources := []SearchSource{{Title: "Release", URL: "https://example.com/release"}}
-	if got := SearchSourceLinks(sources, "[Release](<https://example.com/release>)"); got != "" {
+	if got := SearchSourceLinks(sources, "[Release](<https://example.com/release>)", ""); got != "" {
 		t.Fatalf("duplicate source link = %q", got)
+	}
+}
+
+func TestSearchSourceLinksMatchesTurnReference(t *testing.T) {
+	payload := map[string]any{"citations": []any{
+		map[string]any{"id": "turn656313news18", "metadata": map[string]any{
+			"title":         "Financial Times: AI model investigation",
+			"canonical_url": "https://example.com/financial-times",
+		}},
+		map[string]any{"id": "turn656313news19", "metadata": map[string]any{
+			"title": "Unreferenced article", "url": "https://example.com/unreferenced",
+		}},
+	}}
+	sources := ExtractSearchSources(payload)
+	if len(sources) != 2 || sources[0].Reference != "turn656313news18" {
+		t.Fatalf("sources = %#v", sources)
+	}
+	got := SearchSourceLinks(sources, "答复", `ref="turn656313news18" title="Financial Times"/>`)
+	want := "\n\n来源：\n- [Financial Times: AI model investigation](<https://example.com/financial-times>)\n- [Unreferenced article](<https://example.com/unreferenced>)"
+	if got != want {
+		t.Fatalf("matched source links = %q, want %q", got, want)
 	}
 }
 

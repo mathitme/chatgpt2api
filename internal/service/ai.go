@@ -172,7 +172,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				if sourceErr != nil {
 					callLog.Add("搜索来源提取失败", map[string]any{"error": sourceErr.Error()})
 				} else {
-					sourceLinks := protocol.SearchSourceLinks(protocol.ExtractSearchSources(detail), output.String())
+					sourceLinks := protocol.SearchSourceLinks(protocol.ExtractSearchSources(detail), output.String(), raw)
 					if sourceLinks != "" {
 						output.WriteString(sourceLinks)
 						callLog.Add("已提取搜索来源", map[string]any{"source_count": strings.Count(sourceLinks, "\n- ")})

@@ -3,6 +3,7 @@ package protocol
 import (
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -13,10 +14,12 @@ var searchPunctuationPattern = regexp.MustCompile(`\s+([.,;:!?。，；：！？
 var digitsPattern = regexp.MustCompile(`^\d+$`)
 var searchURLPattern = regexp.MustCompile(`https?://[^\s)>]+`)
 var searchCitationMarkerPattern = regexp.MustCompile(`(?i)(?:<\s*(?:cite|citation|source|sources)\b|\brefs?\s*=\s*["']?turn\d+[a-z]*\d+)`)
+var searchSourceReferencePattern = regexp.MustCompile(`(?i)^turn\d+[a-z]*\d+$`)
 
 type SearchSource struct {
-	Title string
-	URL   string
+	Reference string
+	Title     string
+	URL       string
 }
 
 func CleanSearchText(text string) string {
@@ -68,44 +71,96 @@ func HasSearchCitationMarker(text string) bool {
 
 // ExtractSearchSources finds source records in the upstream conversation
 // response. ChatGPT keeps these URLs in message metadata while the text stream
-// contains only turn IDs such as turn0search1.
+// can contain only turn IDs such as turn0search1. It carries a turn ID across
+// nested citation metadata so the reference remains associated with its URL.
 func ExtractSearchSources(payload any) []SearchSource {
 	result := []SearchSource{}
-	seen := map[string]bool{}
-	var walk func(any)
-	walk = func(value any) {
+	seen := map[string]int{}
+	var walk func(any, string, string)
+	walk = func(value any, parentReference, parentTitle string) {
 		switch item := value.(type) {
 		case []any:
 			for _, child := range item {
-				walk(child)
+				walk(child, parentReference, parentTitle)
 			}
 		case map[string]any:
 			metadata, _ := item["metadata"].(map[string]any)
-			link := firstString(item, "url", "link", "source_url")
+			reference := searchSourceReference(item)
+			if reference == "" {
+				reference = parentReference
+			}
+			title := firstString(item, "title", "name", "source", "site_name", "display_title", "webpage_title", "headline")
+			if title == "" {
+				title = firstString(metadata, "title", "name", "source", "site_name", "display_title", "webpage_title", "headline")
+			}
+			if title == "" && reference != "" {
+				title = parentTitle
+			}
+			link := firstString(item, "url", "link", "source_url", "sourceUrl", "href", "canonical_url", "canonicalUrl", "target_url", "webpage_url", "permalink", "uri")
 			if link == "" {
-				link = firstString(metadata, "url", "link", "source_url")
+				link = firstString(metadata, "url", "link", "source_url", "sourceUrl", "href", "canonical_url", "canonicalUrl", "target_url", "webpage_url", "permalink", "uri")
 			}
 			link = cleanSearchURL(link)
-			if link != "" && !seen[link] {
-				title := firstString(item, "title", "name", "source", "site_name")
-				if title == "" {
-					title = firstString(metadata, "title", "name", "source", "site_name")
+			if link != "" {
+				if index, exists := seen[link]; exists {
+					if result[index].Reference == "" {
+						result[index].Reference = reference
+					}
+					if result[index].Title == "" {
+						result[index].Title = strings.TrimSpace(title)
+					}
+				} else {
+					seen[link] = len(result)
+					result = append(result, SearchSource{Reference: reference, Title: strings.TrimSpace(title), URL: link})
 				}
-				result = append(result, SearchSource{Title: strings.TrimSpace(title), URL: link})
-				seen[link] = true
 			}
-			for _, child := range item {
-				walk(child)
+			keys := make([]string, 0, len(item))
+			for key := range item {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				childReference, childTitle := "", ""
+				if reference != "" {
+					childReference, childTitle = reference, title
+				}
+				walk(item[key], childReference, childTitle)
 			}
 		}
 	}
-	walk(payload)
+	walk(payload, "", "")
 	return result
 }
 
 // SearchSourceLinks formats metadata-backed sources as Markdown links so
 // streaming clients can render them even when the upstream text only has refs.
-func SearchSourceLinks(sources []SearchSource, text string) string {
+func SearchSourceLinks(sources []SearchSource, text, raw string) string {
+	references := searchSourceReferencePattern.FindAllString(raw, -1)
+	if len(references) > 0 {
+		byReference := map[string]SearchSource{}
+		for _, source := range sources {
+			if source.Reference != "" {
+				byReference[strings.ToLower(source.Reference)] = source
+			}
+		}
+		matched := make([]SearchSource, 0, len(references))
+		seen := map[string]bool{}
+		for _, reference := range references {
+			if source, ok := byReference[strings.ToLower(reference)]; ok && !seen[source.URL] {
+				matched = append(matched, source)
+				seen[source.URL] = true
+			}
+		}
+		if len(matched) > 0 {
+			for _, source := range sources {
+				if !seen[source.URL] {
+					matched = append(matched, source)
+					seen[source.URL] = true
+				}
+			}
+			sources = matched
+		}
+	}
 	lines := make([]string, 0, len(sources))
 	for _, source := range sources {
 		link := cleanSearchURL(source.URL)
@@ -116,8 +171,8 @@ func SearchSourceLinks(sources []SearchSource, text string) string {
 		if title == "" {
 			title = link
 		}
-		title = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(title)
-		lines = append(lines, "- ["+title+"](<"+link+">)")
+		title = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(title)
+		lines = append(lines, "- ["+title+"](<"+markdownSearchDestination(link)+">)")
 	}
 	if len(lines) == 0 {
 		return ""
@@ -126,8 +181,12 @@ func SearchSourceLinks(sources []SearchSource, text string) string {
 }
 
 func markdownSearchLink(label, link string) string {
-	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(label)
-	return "[" + label + "](<" + cleanSearchURL(link) + ">)"
+	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(label)
+	return "[" + label + "](<" + markdownSearchDestination(cleanSearchURL(link)) + ">)"
+}
+
+func markdownSearchDestination(value string) string {
+	return strings.NewReplacer("\\", "%5C", " ", "%20", "<", "%3C", ">", "%3E").Replace(value)
 }
 
 func cleanSearchURL(value string) string {
@@ -143,6 +202,24 @@ func firstString(values map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value, ok := values[key].(string); ok && strings.TrimSpace(value) != "" {
 			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
+func searchSourceReference(values map[string]any) string {
+	for _, key := range []string{"id", "ref", "reference", "citation_id", "citationId", "source_id", "sourceId", "turn_id", "turnId", "token"} {
+		if value, ok := values[key].(string); ok && searchSourceReferencePattern.MatchString(strings.TrimSpace(value)) {
+			return strings.TrimSpace(value)
+		}
+	}
+	for _, key := range []string{"refs", "references", "citation_ids", "citationIds"} {
+		if values, ok := values[key].([]any); ok {
+			for _, raw := range values {
+				if value, ok := raw.(string); ok && searchSourceReferencePattern.MatchString(strings.TrimSpace(value)) {
+					return strings.TrimSpace(value)
+				}
+			}
 		}
 	}
 	return ""
