@@ -31,10 +31,10 @@ const genUIMaxExpandedLists = 16
 
 var (
 	genUIAttributePattern       = regexp.MustCompile(`([A-Za-z_:][-\w:.]*)\s*=\s*["']([^"']*)["']`)
-	genUIAttributePrefixPattern = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*$`)
-	genUIAttributeLinePattern   = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name)\s*=.*(?:/>|\})\s*$`)
-	genUILooseAttributePrefix   = regexp.MustCompile(`(?i)\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=.*$`)
-	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
+	genUIAttributePrefixPattern = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title)\s*=.*$`)
+	genUIAttributeLinePattern   = regexp.MustCompile(`(?i)^\s*(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title)\s*=.*(?:/>|\})\s*$`)
+	genUILooseAttributePrefix   = regexp.MustCompile(`(?i)\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=.*$`)
+	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
 	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
 	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
 	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
@@ -468,8 +468,10 @@ func genUIPayloadText(raw string) string {
 		if len(data) > 1 {
 			link = strings.TrimSpace(data[1])
 		}
-		if label != "" && (strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://")) {
-			return label + " (" + link + ")"
+		if label != "" {
+			if safeLink := cleanSearchURL(link); safeLink != "" {
+				return markdownSearchLink(label, safeLink)
+			}
 		}
 		if label != "" {
 			return label

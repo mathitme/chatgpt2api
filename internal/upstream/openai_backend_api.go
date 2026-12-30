@@ -456,6 +456,25 @@ func (u *OpenAIBackendAPI) Conversation(ctx context.Context, id string) (map[str
 	return result, err
 }
 
+// SearchConversation reads the full mapping used by the web-search flow. Its
+// citation records contain the source URLs referenced by turn IDs in the text.
+func (u *OpenAIBackendAPI) SearchConversation(ctx context.Context, id string) (map[string]any, error) {
+	path := "/backend-api/conversation/" + url.PathEscape(id)
+	extra := map[string]string{
+		"Accept":                "*/*",
+		"Referer":               u.baseURL + "/c/" + id,
+		"X-OpenAI-Target-Route": "/backend-api/conversation/{conversation_id}",
+	}
+	response, err := u.requestRetry(ctx, http.MethodGet, path, nil, extra)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	var result map[string]any
+	err = json.NewDecoder(response.Body).Decode(&result)
+	return result, err
+}
+
 // DeleteConversation 调用网页端删除会话接口。
 func (u *OpenAIBackendAPI) DeleteConversation(ctx context.Context, id string) error {
 	response, err := u.request(ctx, http.MethodDelete, "/backend-api/conversation/id/"+id, nil, nil)

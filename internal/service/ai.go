@@ -134,8 +134,8 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		raw, clean := "", ""
 		sanitizer := protocol.NewGenUISanitizer()
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
+			raw += value
 			if search {
-				raw += value
 				next := protocol.CleanSearchText(raw)
 				if !strings.HasPrefix(next, clean) {
 					return nil
@@ -164,6 +164,23 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				if delta != nil {
 					if err := delta(tail); err != nil {
 						return output.String(), err
+					}
+				}
+			}
+			if conversationID != "" && (search || protocol.HasSearchCitationMarker(raw)) {
+				detail, sourceErr := client.SearchConversation(ctx, conversationID)
+				if sourceErr != nil {
+					callLog.Add("搜索来源提取失败", map[string]any{"error": sourceErr.Error()})
+				} else {
+					sourceLinks := protocol.SearchSourceLinks(protocol.ExtractSearchSources(detail), output.String())
+					if sourceLinks != "" {
+						output.WriteString(sourceLinks)
+						callLog.Add("已提取搜索来源", map[string]any{"source_count": strings.Count(sourceLinks, "\n- ")})
+						if delta != nil {
+							if err := delta(sourceLinks); err != nil {
+								return output.String(), err
+							}
+						}
 					}
 				}
 			}

@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -10,7 +11,13 @@ var searchAnnotationPattern = regexp.MustCompile("\ue200([^\ue201]*)\ue201")
 var unfinishedSearchAnnotationPattern = regexp.MustCompile("\ue200[^\ue201]*$")
 var searchPunctuationPattern = regexp.MustCompile(`\s+([.,;:!?。，；：！？、])`)
 var digitsPattern = regexp.MustCompile(`^\d+$`)
-var searchURLPattern = regexp.MustCompile(`https?://[^\s)]+`)
+var searchURLPattern = regexp.MustCompile(`https?://[^\s)>]+`)
+var searchCitationMarkerPattern = regexp.MustCompile(`(?i)(?:<\s*(?:cite|citation|source|sources)\b|\brefs?\s*=\s*["']?turn\d+[a-z]*\d+)`)
+
+type SearchSource struct {
+	Title string
+	URL   string
+}
 
 func CleanSearchText(text string) string {
 	text = searchAnnotationPattern.ReplaceAllStringFunc(text, func(annotation string) string {
@@ -31,8 +38,10 @@ func CleanSearchText(text string) string {
 			if len(parts) > 1 {
 				link = parts[1]
 			}
-			if label != "" && (strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://")) {
-				return label + " (" + link + ")"
+			if label != "" {
+				if safeLink := cleanSearchURL(link); safeLink != "" {
+					return markdownSearchLink(label, safeLink)
+				}
 			}
 			if label != "" {
 				return label
@@ -51,11 +60,102 @@ func CleanSearchText(text string) string {
 	return strings.TrimSpace(searchPunctuationPattern.ReplaceAllString(text, "$1"))
 }
 
+// HasSearchCitationMarker reports whether the raw upstream text refers to
+// source cards whose URLs live in conversation metadata rather than the text.
+func HasSearchCitationMarker(text string) bool {
+	return strings.Contains(text, "\ue200cite\ue202") || searchCitationMarkerPattern.MatchString(text)
+}
+
+// ExtractSearchSources finds source records in the upstream conversation
+// response. ChatGPT keeps these URLs in message metadata while the text stream
+// contains only turn IDs such as turn0search1.
+func ExtractSearchSources(payload any) []SearchSource {
+	result := []SearchSource{}
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(value any) {
+		switch item := value.(type) {
+		case []any:
+			for _, child := range item {
+				walk(child)
+			}
+		case map[string]any:
+			metadata, _ := item["metadata"].(map[string]any)
+			link := firstString(item, "url", "link", "source_url")
+			if link == "" {
+				link = firstString(metadata, "url", "link", "source_url")
+			}
+			link = cleanSearchURL(link)
+			if link != "" && !seen[link] {
+				title := firstString(item, "title", "name", "source", "site_name")
+				if title == "" {
+					title = firstString(metadata, "title", "name", "source", "site_name")
+				}
+				result = append(result, SearchSource{Title: strings.TrimSpace(title), URL: link})
+				seen[link] = true
+			}
+			for _, child := range item {
+				walk(child)
+			}
+		}
+	}
+	walk(payload)
+	return result
+}
+
+// SearchSourceLinks formats metadata-backed sources as Markdown links so
+// streaming clients can render them even when the upstream text only has refs.
+func SearchSourceLinks(sources []SearchSource, text string) string {
+	lines := make([]string, 0, len(sources))
+	for _, source := range sources {
+		link := cleanSearchURL(source.URL)
+		if link == "" || strings.Contains(text, "]("+link+")") || strings.Contains(text, "](<"+link+">)") {
+			continue
+		}
+		title := strings.TrimSpace(source.Title)
+		if title == "" {
+			title = link
+		}
+		title = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(title)
+		lines = append(lines, "- ["+title+"](<"+link+">)")
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n\n来源：\n" + strings.Join(lines, "\n")
+}
+
+func markdownSearchLink(label, link string) string {
+	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(label)
+	return "[" + label + "](<" + cleanSearchURL(link) + ">)"
+}
+
+func cleanSearchURL(value string) string {
+	value = strings.TrimRight(strings.TrimSpace(value), ".,;，。；")
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || (!strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https")) {
+		return ""
+	}
+	return value
+}
+
+func firstString(values map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := values[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
 func SearchAnnotations(text string) []map[string]any {
 	result := []map[string]any{}
 	for _, indexes := range searchURLPattern.FindAllStringIndex(text, -1) {
-		link := text[indexes[0]:indexes[1]]
-		result = append(result, map[string]any{"start_index": utf8.RuneCountInString(text[:indexes[0]]), "end_index": utf8.RuneCountInString(text[:indexes[1]]), "url": link, "title": link})
+		link := cleanSearchURL(text[indexes[0]:indexes[1]])
+		if link == "" {
+			continue
+		}
+		result = append(result, map[string]any{"start_index": utf8.RuneCountInString(text[:indexes[0]]), "end_index": utf8.RuneCountInString(text[:indexes[0]+len(link)]), "url": link, "title": link})
 	}
 	return result
 }

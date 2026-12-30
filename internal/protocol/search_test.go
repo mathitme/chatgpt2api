@@ -5,11 +5,56 @@ import "testing"
 func TestCleanSearchText(t *testing.T) {
 	input := "答案 \ue200url\ue202来源\ue202https://example.com\ue201 。"
 	got := CleanSearchText(input)
-	if got != "答案 来源 (https://example.com)。" {
+	if got != "答案 [来源](<https://example.com>)。" {
 		t.Fatalf("clean text = %q", got)
 	}
 	annotations := SearchAnnotations(got)
-	if len(annotations) != 1 || annotations[0]["url"] != "https://example.com" || annotations[0]["start_index"] != 7 {
+	if len(annotations) != 1 || annotations[0]["url"] != "https://example.com" || annotations[0]["start_index"] != 9 {
 		t.Fatalf("annotations = %#v", annotations)
+	}
+}
+
+func TestExtractSearchSourcesFromConversationMetadata(t *testing.T) {
+	payload := map[string]any{
+		"mapping": map[string]any{
+			"message": map[string]any{
+				"metadata": map[string]any{
+					"citations": []any{
+						map[string]any{"title": "Official release", "url": "https://example.com/release"},
+						map[string]any{"metadata": map[string]any{"title": "Policy notice", "url": "https://example.gov/policy"}},
+						map[string]any{"title": "duplicate", "url": "https://example.com/release"},
+						map[string]any{"title": "not a URL", "url": "javascript:alert(1)"},
+					},
+				},
+			},
+		},
+	}
+	sources := ExtractSearchSources(payload)
+	if len(sources) != 2 || sources[0].Title != "Official release" || sources[1].Title != "Policy notice" {
+		t.Fatalf("sources = %#v", sources)
+	}
+	got := SearchSourceLinks(sources, "正文没有链接")
+	want := "\n\n来源：\n- [Official release](<https://example.com/release>)\n- [Policy notice](<https://example.gov/policy>)"
+	if got != want {
+		t.Fatalf("source links = %q, want %q", got, want)
+	}
+}
+
+func TestSearchSourceLinksAvoidsDuplicateMarkdownLinks(t *testing.T) {
+	sources := []SearchSource{{Title: "Release", URL: "https://example.com/release"}}
+	if got := SearchSourceLinks(sources, "[Release](<https://example.com/release>)"); got != "" {
+		t.Fatalf("duplicate source link = %q", got)
+	}
+}
+
+func TestHasSearchCitationMarker(t *testing.T) {
+	for _, text := range []string{
+		"\ue200cite\ue202turn0search1\ue201",
+		`<Cite refs={["turn656313news18"]}/>`,
+		`ref="turn656313news18" title="Financial Times"/>`,
+	} {
+		if !HasSearchCitationMarker(text) {
+			t.Errorf("citation marker not detected in %q", text)
+		}
 	}
 }
