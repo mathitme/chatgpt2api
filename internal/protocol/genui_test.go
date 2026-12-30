@@ -159,6 +159,14 @@ func TestGenUISanitizerPreservesLatexInsideGenUIBlocks(t *testing.T) {
 	}
 }
 
+func TestGenUISanitizerExpandsBoundGenUIEach(t *testing.T) {
+	text := `{@body const topics = [{name:"AI Agent",desc:"软件任务执行"},{name:"具身智能",desc:"物理世界操作"}]}<box>{#each topics as t,i}<pressable><text>{i+1}. {t.name}</text><text>{t.desc}</text></pressable>{/each}</box>`
+	got := SanitizeText(text)
+	if !strings.Contains(got, "1. AI Agent") || !strings.Contains(got, "软件任务执行") || !strings.Contains(got, "2. 具身智能") || !strings.Contains(got, "物理世界操作") {
+		t.Fatalf("bound each output = %q", got)
+	}
+}
+
 func TestSanitizeMalformedMixedCaseGenUIControls(t *testing.T) {
 	text := `{@body const [horizon,setHorizon] = DIL.useState("3—12个月")}
 {@body const [position,setPosition] = DIL.useState("目前有仓位，约五成")}

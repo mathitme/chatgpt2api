@@ -24,6 +24,7 @@ type GenUISanitizer struct {
 	pendingSpace    string
 	expansionBudget int
 	expansionBlocks int
+	literalBindings map[string][]any
 }
 
 const genUIMaxHold = 8000
@@ -74,7 +75,7 @@ func init() {
 }
 
 func NewGenUISanitizer() *GenUISanitizer {
-	return &GenUISanitizer{expansionBudget: genUIMaxExpansion}
+	return &GenUISanitizer{expansionBudget: genUIMaxExpansion, literalBindings: make(map[string][]any)}
 }
 
 func (s *GenUISanitizer) Feed(chunk string) string {
@@ -92,6 +93,7 @@ func (s *GenUISanitizer) Flush() string {
 	s.pendingSpace = ""
 	s.expansionBudget = genUIMaxExpansion
 	s.expansionBlocks = 0
+	clear(s.literalBindings)
 	return result
 }
 
@@ -359,8 +361,15 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			if directive && complete {
 				raw := s.buf[:end]
 				body := strings.TrimSpace(raw[1 : len(raw)-1])
+				if name, items, ok := parseLiteralConst(raw); ok {
+					s.literalBindings[name] = items
+				}
 				if strings.HasPrefix(strings.ToLower(body), "#each") {
-					if items, alias, indexAlias, ok := parseLiteralEach(raw); ok {
+					items, alias, indexAlias, ok := parseLiteralEach(raw)
+					if !ok {
+						items, alias, indexAlias, ok = parseBoundEach(raw, s.literalBindings)
+					}
+					if ok {
 						blockEnd := eachBlockEnd(s.buf, end)
 						if blockEnd > 0 && !genUIListWidgetPattern.MatchString(s.buf[end:blockEnd]) {
 							blockEnd = -1
@@ -1001,6 +1010,8 @@ func bareEntityText(text string, eof bool) (string, int, bool) {
 }
 
 var literalEachPattern = regexp.MustCompile(`(?s)^\{#each\s+(\[.*\])\s+as\s+([A-Za-z_$][\w$]*)(?:\s*,\s*([A-Za-z_$][\w$]*))?\s*\}$`)
+var boundEachPattern = regexp.MustCompile(`^\{#each\s+([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)(?:\s*,\s*([A-Za-z_$][\w$]*))?\s*\}$`)
+var literalConstPattern = regexp.MustCompile(`(?s)^\{@body\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*(\[.*\])\s*\}$`)
 var objectKeyPattern = regexp.MustCompile(`([\[{,]\s*)([A-Za-z_$][\w$]*)\s*:`)
 var eachDirectivePattern = regexp.MustCompile(`\{\s*([#/])\s*each\b`)
 var eachExpressionPattern = regexp.MustCompile(`\{([^{}\n]*)\}`)
@@ -1018,6 +1029,28 @@ func parseLiteralEach(raw string) ([]any, string, string, bool) {
 		return nil, "", "", false
 	}
 	return items, match[2], match[3], true
+}
+
+func parseBoundEach(raw string, bindings map[string][]any) ([]any, string, string, bool) {
+	match := boundEachPattern.FindStringSubmatch(raw)
+	if match == nil {
+		return nil, "", "", false
+	}
+	items, ok := bindings[match[1]]
+	return items, match[2], match[3], ok
+}
+
+func parseLiteralConst(raw string) (string, []any, bool) {
+	match := literalConstPattern.FindStringSubmatch(raw)
+	if match == nil {
+		return "", nil, false
+	}
+	source := objectKeyPattern.ReplaceAllString(match[2], `$1"$2":`)
+	var items []any
+	if json.Unmarshal([]byte(source), &items) != nil {
+		return "", nil, false
+	}
+	return match[1], items, true
 }
 
 func eachBlockEnd(text string, bodyStart int) int {
@@ -1071,8 +1104,15 @@ func expandLiteralEach(body string, items []any, alias, indexAlias string, budge
 
 func eachExpressionValue(expression string, item any, index int, alias, indexAlias string) (string, bool) {
 	value := strings.TrimSpace(expression)
+	compact := strings.ReplaceAll(value, " ", "")
 	if indexAlias != "" && (value == indexAlias || value == indexAlias+" + 1") {
 		if value == indexAlias+" + 1" {
+			return strconv.Itoa(index + 1), true
+		}
+		return strconv.Itoa(index), true
+	}
+	if indexAlias != "" && (compact == indexAlias || compact == indexAlias+"+1") {
+		if compact == indexAlias+"+1" {
 			return strconv.Itoa(index + 1), true
 		}
 		return strconv.Itoa(index), true
