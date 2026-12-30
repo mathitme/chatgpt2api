@@ -19,6 +19,7 @@ type GenUISanitizer struct {
 	dilDepth        int
 	inFence         bool
 	inCode          bool
+	mathMode        string
 	swallowIndent   bool
 	pendingSpace    string
 	expansionBudget int
@@ -86,6 +87,7 @@ func (s *GenUISanitizer) Flush() string {
 	s.buf = ""
 	s.dilDepth = 0
 	s.inFence, s.inCode = false, false
+	s.mathMode = ""
 	s.swallowIndent = false
 	s.pendingSpace = ""
 	s.expansionBudget = genUIMaxExpansion
@@ -96,6 +98,38 @@ func (s *GenUISanitizer) Flush() string {
 func (s *GenUISanitizer) drain(eof bool) string {
 	var out strings.Builder
 	for len(s.buf) > 0 {
+		if s.mathMode != "" {
+			if end := strings.Index(s.buf, s.mathMode); end >= 0 {
+				out.WriteString(s.buf[:end+len(s.mathMode)])
+				s.buf = s.buf[end+len(s.mathMode):]
+				s.mathMode = ""
+				continue
+			}
+			if eof {
+				out.WriteString(s.buf)
+				s.buf = ""
+				continue
+			}
+			keep := len(s.mathMode) - 1
+			if len(s.buf) > keep {
+				out.WriteString(s.buf[:len(s.buf)-keep])
+				s.buf = s.buf[len(s.buf)-keep:]
+			}
+			break
+		}
+		if !s.inFence && !s.inCode {
+			for _, opening := range []struct{ open, close string }{{`\[`, `\]`}, {`\(`, `\)`}, {`$$`, `$$`}} {
+				if strings.HasPrefix(s.buf, opening.open) {
+					out.WriteString(opening.open)
+					s.buf = s.buf[len(opening.open):]
+					s.mathMode = opening.close
+					break
+				}
+			}
+			if s.mathMode != "" {
+				continue
+			}
+		}
 		if s.swallowIndent {
 			if !s.inFence && (s.buf[0] == ' ' || s.buf[0] == '\t') {
 				s.buf = s.buf[1:]
@@ -192,7 +226,7 @@ func (s *GenUISanitizer) drain(eof bool) string {
 		// (for example a `{#each ...}` before a later `<button>`), leaking the
 		// directive as plain output. PUA keeps its own whitespace handling.
 		nextIndex, nextMarker := len(s.buf), ""
-		for _, marker := range []string{"\ue200", "`", "<", "{"} {
+		for _, marker := range []string{"\ue200", "`", "<", "{", `\[`, `\(`, "$$"} {
 			if index := strings.Index(s.buf, marker); index >= 0 && index < nextIndex {
 				nextIndex, nextMarker = index, marker
 			}

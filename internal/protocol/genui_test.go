@@ -147,6 +147,18 @@ func TestGenUISanitizerDropsIncompleteKnownComponent(t *testing.T) {
 	}
 }
 
+func TestGenUISanitizerPreservesLatexInsideGenUIBlocks(t *testing.T) {
+	sanitizer := NewGenUISanitizer()
+	var got strings.Builder
+	for _, chunk := range []string{"<box>\n\\[\nP_{\\text{un", "knot}}(n)\\approx e^{-n/n_0}\n\\]\n\\[\nR_K(n)=\\frac{\\lambda_K(n)}{n}\n\\]\n</box>"} {
+		got.WriteString(sanitizer.Feed(chunk))
+	}
+	got.WriteString(sanitizer.Flush())
+	if !strings.Contains(got.String(), `P_{\text{unknot}}(n)`) || !strings.Contains(got.String(), `R_K(n)=\frac{\lambda_K(n)}{n}`) {
+		t.Fatalf("latex inside GenUI block = %q", got.String())
+	}
+}
+
 func TestSanitizeMalformedMixedCaseGenUIControls(t *testing.T) {
 	text := `{@body const [horizon,setHorizon] = DIL.useState("3—12个月")}
 {@body const [position,setPosition] = DIL.useState("目前有仓位，约五成")}
