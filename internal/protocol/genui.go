@@ -37,7 +37,6 @@ var (
 	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
 	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
 	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
-	genUIOrphanCJKClose         = regexp.MustCompile(`</[^A-Za-z0-9 \t\r\n<>][^ \t\r\n<>]{0,7}`)
 	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
 	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
@@ -496,7 +495,7 @@ func genUIPayloadText(raw string) string {
 
 func stripLooseGenUIFragments(line string) string {
 	if strings.Contains(line, "<") {
-		cleaned := genUIOrphanCJKClose.ReplaceAllString(line, "")
+		cleaned := stripOrphanCJKClose(line)
 		if cleaned != line {
 			return strings.TrimLeft(cleaned, " \t")
 		}
@@ -504,9 +503,39 @@ func stripLooseGenUIFragments(line string) string {
 	}
 	line = genUIOrphanHandlerTail.ReplaceAllString(line, "")
 	line = genUILooseAttributePattern.ReplaceAllString(line, "")
-	line = genUIOrphanCJKClose.ReplaceAllString(line, "")
 	line = genUIOrphanComponentEnd.ReplaceAllString(line, "$1")
 	return strings.TrimRight(line, " \t")
+}
+
+func stripOrphanCJKClose(line string) string {
+	for index := 0; index < len(line); {
+		if strings.HasPrefix(line[index:], "</") {
+			rest := line[index+2:]
+			r, size := utf8.DecodeRuneInString(rest)
+			if size > 0 && unicode.Is(unicode.Han, r) {
+				end, count := index+2+size, 1
+				for end < len(line) && count < 8 {
+					r, size = utf8.DecodeRuneInString(line[end:])
+					if unicode.IsSpace(r) {
+						break
+					}
+					end += size
+					if r == '>' {
+						break
+					}
+					count++
+				}
+				line = line[:index] + line[end:]
+				continue
+			}
+		}
+		_, size := utf8.DecodeRuneInString(line[index:])
+		if size <= 0 {
+			break
+		}
+		index += size
+	}
+	return line
 }
 
 func genUIBarePayloadPrefix(text string) bool {
