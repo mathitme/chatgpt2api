@@ -12,6 +12,8 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -116,6 +118,19 @@ func readConversationSSEWithTextRequirement(reader io.Reader, delta func(string)
 // the stream, so callers that need to address that message afterwards (speech
 // synthesis) can skip a second round trip to fetch the conversation.
 func readConversationSSEWithMessage(reader io.Reader, delta func(string) error, requireText bool, createdCallbacks ...func(string) error) (string, string, error) {
+	var captureFile *os.File
+	if captureDir := strings.TrimSpace(os.Getenv("CHATGPT2API_UPSTREAM_SSE_CAPTURE_DIR")); captureDir != "" {
+		if err := os.MkdirAll(captureDir, 0o700); err == nil {
+			name := fmt.Sprintf("upstream-sse-%d-%s.sse", time.Now().UnixNano(), uuid.NewString())
+			if file, err := os.OpenFile(filepath.Join(captureDir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
+				captureFile = file
+				reader = io.TeeReader(reader, file)
+			}
+		}
+	}
+	if captureFile != nil {
+		defer captureFile.Close()
+	}
 	var created func(string) error
 	if len(createdCallbacks) > 0 {
 		created = createdCallbacks[0]

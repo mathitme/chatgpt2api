@@ -1,6 +1,8 @@
 package upstream
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -63,5 +65,28 @@ func TestConversationSnapshotDeltaDoesNotReplayRebuiltAnswer(t *testing.T) {
 	}
 	if got := conversationSnapshotDelta(current, current); got != "" {
 		t.Fatalf("duplicate snapshot delta = %q", got)
+	}
+}
+
+func TestReadConversationSSECapturesRawStreamWhenConfigured(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CHATGPT2API_UPSTREAM_SSE_CAPTURE_DIR", dir)
+	stream := "data: {\"v\":{\"message\":{\"id\":\"m1\",\"author\":{\"role\":\"assistant\"},\"status\":\"in_progress\",\"content\":{\"parts\":[\"captured\"]}}}}\n\n" + "data: [DONE]\n\n"
+	if _, err := readConversationSSE(strings.NewReader(stream), nil); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 {
+		t.Fatalf("capture files = %d, want 1", len(files))
+	}
+	captured, err := os.ReadFile(filepath.Join(dir, files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(captured) != stream {
+		t.Fatalf("captured stream = %q, want %q", captured, stream)
 	}
 }
