@@ -5,7 +5,7 @@ import "testing"
 func TestCleanSearchText(t *testing.T) {
 	input := "答案 \ue200url\ue202来源\ue202https://example.com\ue201 。"
 	got := CleanSearchText(input)
-	if got != "答案 [来源](<https://example.com>)。" {
+	if got != "答案 [来源](https://example.com)。" {
 		t.Fatalf("clean text = %q", got)
 	}
 	annotations := SearchAnnotations(got)
@@ -34,7 +34,7 @@ func TestExtractSearchSourcesFromConversationMetadata(t *testing.T) {
 		t.Fatalf("sources = %#v", sources)
 	}
 	got := SearchSourceLinks(sources, "正文没有链接", "")
-	want := "\n\n来源：\n- [Official release](<https://example.com/release>)\n- [Policy notice](<https://example.gov/policy>)"
+	want := "\n\n来源：\n- [Official release](https://example.com/release)\n- [Policy notice](https://example.gov/policy)"
 	if got != want {
 		t.Fatalf("source links = %q, want %q", got, want)
 	}
@@ -42,7 +42,7 @@ func TestExtractSearchSourcesFromConversationMetadata(t *testing.T) {
 
 func TestSearchSourceLinksAvoidsDuplicateMarkdownLinks(t *testing.T) {
 	sources := []SearchSource{{Title: "Release", URL: "https://example.com/release"}}
-	if got := SearchSourceLinks(sources, "[Release](<https://example.com/release>)", ""); got != "" {
+	if got := SearchSourceLinks(sources, "[Release](https://example.com/release)", ""); got != "" {
 		t.Fatalf("duplicate source link = %q", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestSearchSourceLinksMatchesTurnReference(t *testing.T) {
 		t.Fatalf("sources = %#v", sources)
 	}
 	got := SearchSourceLinks(sources, "答复", `ref="turn656313news18" title="Financial Times"/>`)
-	want := "\n\n来源：\n- [Financial Times: AI model investigation](<https://example.com/financial-times>)\n- [Unreferenced article](<https://example.com/unreferenced>)"
+	want := "\n\n来源：\n- [Financial Times: AI model investigation](https://example.com/financial-times)"
 	if got != want {
 		t.Fatalf("matched source links = %q, want %q", got, want)
 	}
@@ -86,15 +86,55 @@ func TestSearchCitationDefinitionsOnlyUseReferencedSources(t *testing.T) {
 		{Reference: "turn0search2", Title: "Other result", URL: "https://example.com/other"},
 	}
 	got := SearchCitationDefinitions(sources, `claim \ue200cite\ue202turn0search1\ue201`)
-	want := "\n\n[turn0search1]: <https://example.com/release> \"Official release\""
+	want := "\n\n来源：\n- [Official release](https://example.com/release)"
 	if got != want {
 		t.Fatalf("citation definitions = %q, want %q", got, want)
+	}
+}
+
+func TestExtractSearchSourcesFromContentReferencesAndSearchGroups(t *testing.T) {
+	payload := map[string]any{
+		"metadata": map[string]any{
+			"content_references": []any{map[string]any{
+				"type":         "url",
+				"matched_text": "\ue200url\ue202Official\ue202turn332226search0\ue201",
+				"item": map[string]any{
+					"title": "Official", "url": "https://example.com/official",
+				},
+			}},
+			"search_result_groups": []any{map[string]any{
+				"entries": []any{map[string]any{
+					"title": "Official", "url": "https://example.com/official",
+					"ref_id": map[string]any{"turn_index": float64(332226), "ref_type": "search", "ref_index": float64(0)},
+				}},
+			}},
+		},
+	}
+	sources := ExtractSearchSources(payload)
+	if len(sources) != 1 || sources[0].Reference != "turn332226search0" || sources[0].URL != "https://example.com/official" {
+		t.Fatalf("sources = %#v", sources)
+	}
+}
+
+func TestResolveSearchCitationLinksUsesInlineMarkdown(t *testing.T) {
+	sources := []SearchSource{{Reference: "turn0search1", Title: "Official", URL: "https://example.com/release"}}
+	got := ResolveSearchCitationLinks("事实 [官方][turn0search1]", sources)
+	if want := "事实 [官方](https://example.com/release)"; got != want {
+		t.Fatalf("resolved citations = %q, want %q", got, want)
+	}
+}
+
+func TestSplitSearchCitationTail(t *testing.T) {
+	prefix, tail := SplitSearchCitationTail("正文。 [来源][turn0search1] 后续")
+	if prefix != "正文。 " || tail != "[来源][turn0search1] 后续" {
+		t.Fatalf("split = %q / %q", prefix, tail)
 	}
 }
 
 func TestHasSearchCitationMarker(t *testing.T) {
 	for _, text := range []string{
 		"\ue200cite\ue202turn0search1\ue201",
+		"\ue200url\ue202Official\ue202turn0search1\ue201",
 		`<Cite refs={["turn656313news18"]}/>`,
 		`ref="turn656313news18" title="Financial Times"/>`,
 	} {

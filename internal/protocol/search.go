@@ -1,9 +1,11 @@
 package protocol
 
 import (
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -19,6 +21,7 @@ var searchSourceReferenceTokenPattern = regexp.MustCompile(`(?i)turn\d+[a-z]*\d+
 var searchCitationTagPattern = regexp.MustCompile(`(?is)<\s*(?:cite|citation|source|sources)\b[^>]*?/?>`)
 var searchLooseCitationPattern = regexp.MustCompile(`(?is)\brefs?\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+title\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))?\s*/?>`)
 var searchCitationTitlePattern = regexp.MustCompile(`(?is)\btitle\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+var searchReferenceLinkPattern = regexp.MustCompile(`\[((?:\\.|[^\]])*)\]\[(turn\d+[a-z]*\d+)\]`)
 
 type SearchSource struct {
 	Reference string
@@ -48,6 +51,9 @@ func CleanSearchText(text string) string {
 			if label != "" {
 				if safeLink := cleanSearchURL(link); safeLink != "" {
 					return markdownSearchLink(label, safeLink)
+				}
+				if searchSourceReferenceTokenPattern.MatchString(link) {
+					return citationReferenceLinks(link, label)
 				}
 			}
 			if label != "" {
@@ -95,8 +101,9 @@ func PreserveSearchCitationMarkers(text string) string {
 	})
 }
 
-// SearchCitationDefinitions emits definitions only for references present in
-// the answer, keeping links close to their claims in Markdown renderers.
+// SearchCitationDefinitions emits an inline source list only for references
+// present in the answer. It is kept for callers that need a standalone list;
+// the main response path uses SearchSourceLinks after resolving body markers.
 func SearchCitationDefinitions(sources []SearchSource, raw string) string {
 	byReference := make(map[string]SearchSource, len(sources))
 	for _, source := range sources {
@@ -120,17 +127,55 @@ func SearchCitationDefinitions(sources []SearchSource, raw string) string {
 		if link == "" {
 			continue
 		}
-		line := "[" + reference + "]: <" + markdownSearchDestination(link) + ">"
-		if title := strings.TrimSpace(source.Title); title != "" {
-			title = strings.NewReplacer("\\", "\\\\", `"`, `\"`, "\n", " ", "\r", " ").Replace(title)
-			line += ` "` + title + `"`
+		title := strings.TrimSpace(source.Title)
+		if title == "" {
+			title = reference
 		}
+		title = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ", "\r", " ").Replace(title)
+		line := "- [" + title + "](" + markdownSearchDestination(link) + ")"
 		lines = append(lines, line)
 	}
 	if len(lines) == 0 {
 		return ""
 	}
-	return "\n\n" + strings.Join(lines, "\n")
+	return "\n\n来源：\n" + strings.Join(lines, "\n")
+}
+
+// ResolveSearchCitationLinks converts reference style links into ordinary
+// inline Markdown links. RikkaHub's renderer does not resolve reference
+// definitions reliably, while [title](https://...) works in both clients.
+func ResolveSearchCitationLinks(text string, sources []SearchSource) string {
+	byReference := make(map[string]SearchSource, len(sources))
+	for _, source := range sources {
+		if source.Reference != "" {
+			byReference[strings.ToLower(source.Reference)] = source
+		}
+	}
+	return searchReferenceLinkPattern.ReplaceAllStringFunc(text, func(value string) string {
+		match := searchReferenceLinkPattern.FindStringSubmatch(value)
+		if len(match) != 3 {
+			return value
+		}
+		source, ok := byReference[strings.ToLower(match[2])]
+		if !ok {
+			return value
+		}
+		link := cleanSearchURL(source.URL)
+		if link == "" {
+			return value
+		}
+		return "[" + match[1] + "](" + markdownSearchDestination(link) + ")"
+	})
+}
+
+// SplitSearchCitationTail returns the prefix before the first unresolved
+// reference link and the remainder to hold until source metadata is ready.
+func SplitSearchCitationTail(text string) (string, string) {
+	match := searchReferenceLinkPattern.FindStringIndex(text)
+	if match == nil {
+		return text, ""
+	}
+	return text[:match[0]], text[match[0]:]
 }
 
 func citationReferenceLinks(value, title string) string {
@@ -170,7 +215,7 @@ func citationTitle(value string) string {
 // HasSearchCitationMarker reports whether the raw upstream text refers to
 // source cards whose URLs live in conversation metadata rather than the text.
 func HasSearchCitationMarker(text string) bool {
-	return strings.Contains(text, "\ue200cite\ue202") || searchCitationMarkerPattern.MatchString(text)
+	return strings.Contains(text, "\ue200cite\ue202") || strings.Contains(text, "\ue200url\ue202") || searchCitationMarkerPattern.MatchString(text)
 }
 
 // ExtractSearchSources finds source records in the upstream conversation
@@ -255,15 +300,7 @@ func SearchSourceLinks(sources []SearchSource, text, raw string) string {
 				seen[source.URL] = true
 			}
 		}
-		if len(matched) > 0 {
-			for _, source := range sources {
-				if !seen[source.URL] {
-					matched = append(matched, source)
-					seen[source.URL] = true
-				}
-			}
-			sources = matched
-		}
+		sources = matched
 	}
 	lines := make([]string, 0, len(sources))
 	for _, source := range sources {
@@ -276,7 +313,7 @@ func SearchSourceLinks(sources []SearchSource, text, raw string) string {
 			title = link
 		}
 		title = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(title)
-		lines = append(lines, "- ["+title+"](<"+markdownSearchDestination(link)+">)")
+		lines = append(lines, "- ["+title+"]("+markdownSearchDestination(link)+")")
 	}
 	if len(lines) == 0 {
 		return ""
@@ -286,7 +323,7 @@ func SearchSourceLinks(sources []SearchSource, text, raw string) string {
 
 func markdownSearchLink(label, link string) string {
 	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "\n", " ", "\r", " ").Replace(label)
-	return "[" + label + "](<" + markdownSearchDestination(cleanSearchURL(link)) + ">)"
+	return "[" + label + "](" + markdownSearchDestination(cleanSearchURL(link)) + ")"
 }
 
 func markdownSearchDestination(value string) string {
@@ -326,7 +363,61 @@ func searchSourceReference(values map[string]any) string {
 			}
 		}
 	}
+	// Current ChatGPT search responses keep the reference in the annotation
+	// text instead of an id field, for example:
+	// \ue200url\ue202Title\ue202turn332226search0\ue201.
+	for _, key := range []string{"matched_text", "prompt_text", "alt", "text"} {
+		if value, ok := values[key].(string); ok {
+			if reference := searchSourceReferenceTokenPattern.FindString(value); reference != "" {
+				return reference
+			}
+		}
+	}
+	// Search result groups use ref_id={turn_index, ref_type, ref_index}.
+	if value, ok := values["ref_id"].(map[string]any); ok {
+		if reference := referenceFromSearchID(value); reference != "" {
+			return reference
+		}
+	}
 	return ""
+}
+
+func referenceFromSearchID(value map[string]any) string {
+	turn, ok := integerString(value["turn_index"])
+	if !ok {
+		return ""
+	}
+	kind, ok := value["ref_type"].(string)
+	if !ok || strings.TrimSpace(kind) == "" {
+		return ""
+	}
+	index, ok := integerString(value["ref_index"])
+	if !ok {
+		return ""
+	}
+	return "turn" + turn + strings.TrimSpace(kind) + index
+}
+
+func integerString(value any) (string, bool) {
+	switch number := value.(type) {
+	case int:
+		return strconv.Itoa(number), true
+	case int64:
+		return strconv.FormatInt(number, 10), true
+	case float64:
+		if number == float64(int64(number)) {
+			return strconv.FormatInt(int64(number), 10), true
+		}
+	case json.Number:
+		if parsed, err := strconv.ParseInt(string(number), 10, 64); err == nil {
+			return strconv.FormatInt(parsed, 10), true
+		}
+	case string:
+		if parsed, err := strconv.ParseInt(strings.TrimSpace(number), 10, 64); err == nil {
+			return strconv.FormatInt(parsed, 10), true
+		}
+	}
+	return "", false
 }
 
 func SearchAnnotations(text string) []map[string]any {

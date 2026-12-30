@@ -27,7 +27,7 @@ func TestSanitizeGenUIListAndChart(t *testing.T) {
 func TestSanitizeGenUIAnnotationsAndMarkdownCode(t *testing.T) {
 	text := "Repo: \ue200url\ue202basketikun/chatgpt2api\ue202https://github.com/basketikun/chatgpt2api\ue201 details \ue200cite\ue202turn0search0\ue201.`" +
 		`{#each ["A","B"] as x}<button>{x}</button>{/each}` + "\n```html\n<box><text>keep</text></box>\n```"
-	want := "Repo: [basketikun/chatgpt2api](<https://github.com/basketikun/chatgpt2api>) details [来源][turn0search0].`" +
+	want := "Repo: [basketikun/chatgpt2api](https://github.com/basketikun/chatgpt2api) details [来源][turn0search0].`" +
 		`{#each ["A","B"] as x}<button>{x}</button>{/each}` + "\n```html\n<box><text>keep</text></box>\n```"
 	if got := SanitizeText(text); got != want {
 		t.Fatalf("annotations and code = %q, want %q", got, want)
@@ -49,7 +49,7 @@ func TestSanitizeKeepsLinksAndReadableBarePayloads(t *testing.T) {
 		"\ue200url\ue202新闻来源\ue202https://example.com/news\ue201 " +
 		`{"selections":[["turn0product0","产品甲"],["turn0product1","产品乙"]]} ` +
 		`["people","Ada Lovelace","数学家"]`
-	want := `<a href="https://example.com/article">原文链接</a> [新闻来源](<https://example.com/news>) - 产品甲` +
+	want := `<a href="https://example.com/article">原文链接</a> [新闻来源](https://example.com/news) - 产品甲` +
 		"\n- 产品乙 Ada Lovelace"
 	if got := SanitizeText(text); got != want {
 		t.Fatalf("links and payloads = %q, want %q", got, want)

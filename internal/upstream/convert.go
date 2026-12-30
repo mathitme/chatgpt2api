@@ -256,7 +256,10 @@ func assistantMessage(event map[string]any) map[string]any {
 		metadata, _ := message["metadata"].(map[string]any)
 		recipient, _ := message["recipient"].(string)
 		channel, _ := message["channel"].(string)
-		if author["role"] == "assistant" && (metadata["is_visually_hidden_from_conversation"] != true || channel == "final") && (recipient == "" || recipient == "all") && (channel == "" || channel == "final") {
+		// The web client can send a second, visually hidden final snapshot after
+		// the visible answer. It often starts in the middle of the answer; treating
+		// it as another delta creates large repeated sections downstream.
+		if author["role"] == "assistant" && metadata["is_visually_hidden_from_conversation"] != true && (recipient == "" || recipient == "all") && (channel == "" || channel == "final") {
 			return message
 		}
 	}

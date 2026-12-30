@@ -132,18 +132,31 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
 		raw, clean := "", ""
+		citationMode := false
+		searchTail := ""
+		var searchSources []protocol.SearchSource
+		var searchDetail map[string]any
 		sanitizer := protocol.NewGenUISanitizer()
 		genUIDeduper := newGenUIStreamDeduper()
 		genUIDeduper.Enable(output.String())
 		conversationID, err = client.StartConversation(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			raw += value
-			if search {
+			if search || citationMode || protocol.HasSearchCitationMarker(raw) {
+				citationMode = true
 				next := protocol.PreserveSearchCitationMarkers(protocol.CleanSearchText(raw))
 				if !strings.HasPrefix(next, clean) {
 					return nil
 				}
 				value = strings.TrimPrefix(next, clean)
 				clean = next
+				if searchTail != "" {
+					searchTail += value
+					value = ""
+				} else {
+					var tail string
+					value, tail = protocol.SplitSearchCitationTail(value)
+					searchTail = tail
+				}
 				if value == "" {
 					return nil
 				}
@@ -167,6 +180,34 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			return nil
 		})
 		if err == nil {
+			if conversationID != "" && (search || protocol.HasSearchCitationMarker(raw)) {
+				searchDetail, err = client.SearchConversation(ctx, conversationID)
+				if err != nil {
+					callLog.Add("搜索来源提取失败", map[string]any{"error": err.Error()})
+					err = nil
+				} else {
+					searchSources = protocol.ExtractSearchSources(searchDetail)
+				}
+			}
+			if searchTail != "" {
+				resolvedTail := protocol.ResolveSearchCitationLinks(searchTail, searchSources)
+				cleaned := sanitizer.Feed(resolvedTail)
+				cleaned = dedupeVisibleDelta(output.String(), cleaned)
+				if !genUIDeduper.inFence && !strings.Contains(cleaned, "```") {
+					cleaned = dedupeInternalRepeatedOverlap(cleaned)
+					cleaned = dedupeAdjacentParagraphs(cleaned)
+				}
+				cleaned = genUIDeduper.Feed(cleaned)
+				if cleaned != "" {
+					emitted = true
+					output.WriteString(cleaned)
+					if delta != nil {
+						if err := delta(cleaned); err != nil {
+							return output.String(), err
+						}
+					}
+				}
+			}
 			if tail := sanitizer.Flush(); tail != "" {
 				tail = dedupeVisibleDelta(output.String(), tail)
 				if !genUIDeduper.inFence && !strings.Contains(tail, "```") {
@@ -189,23 +230,28 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 					}
 				}
 			}
-			if conversationID != "" && (search || protocol.HasSearchCitationMarker(raw)) {
-				detail, sourceErr := client.SearchConversation(ctx, conversationID)
-				if sourceErr != nil {
-					callLog.Add("搜索来源提取失败", map[string]any{"error": sourceErr.Error()})
-				} else {
-					sources := protocol.ExtractSearchSources(detail)
-					sourceLinks := protocol.SearchCitationDefinitions(sources, raw)
-					if sourceLinks == "" {
-						sourceLinks = protocol.SearchSourceLinks(sources, output.String(), raw)
+			if searchDetail != nil {
+				sources := searchSources
+				// Non-streaming callers can receive the completed body after source
+				// metadata is available, so resolve reference-style citations into
+				// ordinary inline links before returning it.
+				if delta == nil {
+					resolved := protocol.ResolveSearchCitationLinks(output.String(), sources)
+					if resolved != output.String() {
+						output.Reset()
+						output.WriteString(resolved)
 					}
-					if sourceLinks != "" {
-						output.WriteString(sourceLinks)
-						callLog.Add("已提取搜索来源", map[string]any{"source_count": strings.Count(sourceLinks, "]:")})
-						if delta != nil {
-							if err := delta(sourceLinks); err != nil {
-								return output.String(), err
-							}
+				}
+				// Citation markers have already been resolved in the held tail.
+				// Only append a fallback list for sources that are still absent
+				// from the body, avoiding a duplicate list at the end.
+				sourceLinks := protocol.SearchSourceLinks(sources, output.String(), raw)
+				if sourceLinks != "" {
+					output.WriteString(sourceLinks)
+					callLog.Add("已提取搜索来源", map[string]any{"source_count": strings.Count(sourceLinks, "- [")})
+					if delta != nil {
+						if err := delta(sourceLinks); err != nil {
+							return output.String(), err
 						}
 					}
 				}
