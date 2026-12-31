@@ -37,6 +37,9 @@ func TestConversationPayloadUsesCurrentFields(t *testing.T) {
 	if payload["force_use_sse"] != true {
 		t.Fatal("SSE streaming flag missing")
 	}
+	if payload["is_do_not_remember"] != true {
+		t.Fatal("conversation payload must request no account-level remembering")
+	}
 	hints, _ := payload["system_hints"].([]string)
 	if !containsString(hints, "search") || !containsString(hints, "picture_v2") {
 		t.Fatalf("unexpected hints: %v", hints)
@@ -59,6 +62,9 @@ func TestConversationPayloadOmitsEmptyHints(t *testing.T) {
 	payload := api.conversationPayload([]map[string]any{{"role": "user", "content": "hi"}}, "auto", "", nil, false)
 	if payload["force_use_sse"] != true {
 		t.Fatal("normal text request should force upstream SSE streaming")
+	}
+	if payload["is_do_not_remember"] != true {
+		t.Fatal("normal text request must not use account-level remembering")
 	}
 	if _, ok := payload["system_hints"]; ok {
 		t.Fatal("system_hints should be omitted for a normal chat")
@@ -189,6 +195,9 @@ func TestPreparePayloadIncludesAttachments(t *testing.T) {
 	assertKeys(t, body, "client_prepare_state", "action", "model", "parent_message_id", "timezone", "timezone_offset_min", "is_do_not_remember", "local_function_names", "client_prepare_dispatch", "client_prepare_source", "system_hints", "attachment_mime_types", "prepare_image_upload_ids")
 	if body["client_prepare_state"] != "sent" {
 		t.Fatalf("client_prepare_state = %v", body["client_prepare_state"])
+	}
+	if body["is_do_not_remember"] != true {
+		t.Fatal("prepare request must use no-remember mode")
 	}
 	if _, ok := body["messages"]; ok {
 		t.Fatal("prepare payload must not contain messages")
