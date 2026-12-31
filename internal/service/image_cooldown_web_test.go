@@ -44,6 +44,8 @@ func (stub *multiAccountWebStub) Do(req *http.Request) (*http.Response, error) {
 	switch req.URL.Path {
 	case "/":
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("<html></html>"))}, nil
+	case "/backend-api/settings/user":
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"settings":{"m3m":false}}`))}, nil
 	case "/backend-api/sentinel/chat-requirements/prepare", "/backend-api/f/conversation/prepare":
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	case "/backend-api/sentinel/chat-requirements/finalize":
@@ -258,6 +260,8 @@ func (s *route401Stub) Do(req *http.Request) (*http.Response, error) {
 	pngBytes, _ := base64.StdEncoding.DecodeString(pngB64)
 
 	switch req.URL.Path {
+	case "/backend-api/settings/user":
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"settings":{"m3m":false}}`))}, nil
 	case "/backend-api/codex/responses":
 		if mode == "401" {
 			return &http.Response{StatusCode: 401, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"detail":"token expired"}`))}, nil
