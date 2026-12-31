@@ -231,6 +231,31 @@ func (s *AccountService) SetMemoryEnabled(ctx context.Context, token string, ena
 	return settings, item, err
 }
 
+// EnsureMemoryDisabled prevents shared-account memory and chat-history
+// personalization from being available to a new conversation. It checks on
+// every use so external settings changes fail closed.
+func (s *AccountService) EnsureMemoryDisabled(ctx context.Context, token string) (repository.Account, error) {
+	return s.withAccountBackend(ctx, token, func(client *chatgpt.OpenAIBackendAPI) error {
+		settings, err := client.MemorySettings(ctx)
+		if err != nil {
+			return fmt.Errorf("查询上游记忆状态失败，已阻止对话: %w", err)
+		}
+		if settings.MemoryEnabled {
+			if err := client.SetMemoryEnabled(ctx, false); err != nil {
+				return fmt.Errorf("关闭上游记忆失败，已阻止对话: %w", err)
+			}
+			settings, err = client.MemorySettings(ctx)
+			if err != nil {
+				return fmt.Errorf("回读上游记忆状态失败，已阻止对话: %w", err)
+			}
+		}
+		if settings.MemoryEnabled {
+			return errors.New("上游账号记忆仍处于开启状态，已阻止对话")
+		}
+		return nil
+	})
+}
+
 // ClearConversations 清空指定账号在 ChatGPT 官网的全部历史聊天记录。
 func (s *AccountService) ClearConversations(ctx context.Context, token string) (repository.Account, error) {
 	return s.withAccountBackend(ctx, token, func(client *chatgpt.OpenAIBackendAPI) error {

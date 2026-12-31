@@ -182,7 +182,15 @@ func TestAccountMemoryAndClearConversationsHappyPath(t *testing.T) {
 		t.Fatalf("unexpected query resp: %+v", queryResp)
 	}
 
-	// 2. Turn memory OFF
+	// 2. Conversation privacy guard disables account-level memory before use.
+	if _, err := env.accountSvc.EnsureMemoryDisabled(context.Background(), token); err != nil {
+		t.Fatalf("ensure memory disabled: %v", err)
+	}
+	if memoryState {
+		t.Fatal("conversation privacy guard left account memory enabled")
+	}
+
+	// 3. Turn memory OFF
 	rec = doJSONRequest(env.engine, http.MethodPost, "/api/accounts/memory/update", env.adminHeader, map[string]any{"access_token": token, "enabled": false})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update off status=%d body=%s", rec.Code, rec.Body.String())
@@ -194,7 +202,7 @@ func TestAccountMemoryAndClearConversationsHappyPath(t *testing.T) {
 		t.Fatalf("expected memory_enabled=false, got true")
 	}
 
-	// 3. Turn memory ON
+	// 4. Turn memory ON
 	rec = doJSONRequest(env.engine, http.MethodPost, "/api/accounts/memory/update", env.adminHeader, map[string]any{"access_token": token, "enabled": true})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update on status=%d body=%s", rec.Code, rec.Body.String())
@@ -206,7 +214,7 @@ func TestAccountMemoryAndClearConversationsHappyPath(t *testing.T) {
 		t.Fatalf("expected memory_enabled=true, got false")
 	}
 
-	// 4. Clear all conversations
+	// 5. Clear all conversations
 	rec = doJSONRequest(env.engine, http.MethodPost, "/api/accounts/conversations/clear", env.adminHeader, map[string]any{"access_token": token})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("clear status=%d body=%s", rec.Code, rec.Body.String())

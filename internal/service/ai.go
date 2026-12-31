@@ -117,11 +117,12 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			break
 		}
 		attempted[token] = true
-		account, accountErr := s.accounts.Account(ctx, token)
+		account, accountErr := s.accounts.EnsureMemoryDisabled(ctx, token)
 		if accountErr != nil {
 			err = accountErr
 			break
 		}
+		token = account.AccessToken
 		email = ""
 		if account.Email != nil {
 			email = *account.Email
@@ -722,6 +723,13 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 			}
 			return msg
 		}
+		privacyAccount, privacyErr := s.accounts.EnsureMemoryDisabled(ctx, activeToken)
+		if privacyErr != nil {
+			imageErr := newImageError(privacyErr)
+			imageErr.AccountEmail = email
+			return ImageResult{}, lease.AccountID, false, false, imageErr
+		}
+		activeToken = privacyAccount.AccessToken
 		client := chatgpt.NewOpenAIBackendAPI(activeToken, lease.Proxy, s.proxy, s.config).WithAccountID(lease.AccountIDHeader)
 		callLog.Add("请求上游对话", map[string]any{"position": index, "model": s.config.DefaultModel})
 		policyText := strings.Builder{}
