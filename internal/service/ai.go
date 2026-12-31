@@ -123,6 +123,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			break
 		}
 		token = account.AccessToken
+		attempted[token] = true
 		email = ""
 		if account.Email != nil {
 			email = *account.Email
