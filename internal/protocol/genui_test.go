@@ -3,6 +3,7 @@ package protocol
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestSanitizeHistoricalGenUIReply(t *testing.T) {
@@ -101,6 +102,16 @@ func TestSanitizeInlineGenUILinkCitation(t *testing.T) {
 	}
 }
 
+func TestSanitizeVisualElementIDMarkup(t *testing.T) {
+	text := `更多销售订单<visual_element_id="e1">以及后续说明</visual_element_id>。`
+	if got, want := SanitizeText(text), "更多销售订单以及后续说明。"; got != want {
+		t.Fatalf("visual element markup = %q, want %q", got, want)
+	}
+	if !HasGenUIMarkup(text) {
+		t.Fatal("visual element markup was not recognized")
+	}
+}
+
 func TestHasGenUIMarkup(t *testing.T) {
 	for _, text := range []string{
 		`<badge color="success">已确认</badge>`,
@@ -126,6 +137,27 @@ func TestGenUISanitizerHandlesSplitTokens(t *testing.T) {
 	got += sanitizer.Flush()
 	if want := "前文甲\n乙尾继续"; got != want {
 		t.Fatalf("streamed text = %q, want %q", got, want)
+	}
+}
+
+func TestGenUISanitizerPreservesSplitUTF8(t *testing.T) {
+	input := "更多销售订单以及后续说明"
+	sanitizer := NewGenUISanitizer()
+	var got strings.Builder
+	for index := 0; index < len(input); index++ {
+		chunk := sanitizer.Feed(input[index : index+1])
+		if !utf8.ValidString(chunk) {
+			t.Fatalf("Feed emitted invalid UTF-8 after byte %d: %q", index, chunk)
+		}
+		got.WriteString(chunk)
+	}
+	tail := sanitizer.Flush()
+	if !utf8.ValidString(tail) {
+		t.Fatalf("Flush emitted invalid UTF-8: %q", tail)
+	}
+	got.WriteString(tail)
+	if got.String() != input {
+		t.Fatalf("streamed text = %q, want %q", got.String(), input)
 	}
 }
 

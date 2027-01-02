@@ -39,7 +39,7 @@ var (
 	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
 	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
 	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
-	genUIStreamMarkerPattern    = regexp.MustCompile(`(?i)<\s*/?\s*(?:box|row|column|grid|card|section|list|text|title|badge|icon|radio|select|option|button|followup|caption|cite|citation|source|sources|pressable|field|label)\b|\{@(?:body|const)\b|\{#each\b|\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|classname|color|direction|radius|padding)\s*=`)
+	genUIStreamMarkerPattern    = regexp.MustCompile(`(?i)<\s*/?\s*(?:box|row|column|grid|card|section|list|text|title|badge|icon|radio|select|option|button|followup|caption|cite|citation|source|sources|pressable|field|label|visual_element_id)\b|\{@(?:body|const)\b|\{#each\b|\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|classname|color|direction|radius|padding)\s*=`)
 	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
 	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
@@ -66,7 +66,7 @@ var (
 )
 
 func init() {
-	for _, name := range strings.Fields(`box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip`) {
+	for _, name := range strings.Fields(`box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip visual_element_id`) {
 		genUITags[name] = true
 	}
 	for name := range genUIEntityTypes {
@@ -98,6 +98,16 @@ func (s *GenUISanitizer) Flush() string {
 }
 
 func (s *GenUISanitizer) drain(eof bool) string {
+	// Upstream text deltas can end in the middle of a UTF-8 rune. Keep that
+	// suffix buffered so Feed never emits invalid bytes that downstream JSON
+	// encoding would turn into visible replacement characters.
+	heldUTF8 := ""
+	if !eof {
+		if tail := incompleteUTF8Suffix(s.buf); tail > 0 {
+			heldUTF8 = s.buf[len(s.buf)-tail:]
+			s.buf = s.buf[:len(s.buf)-tail]
+		}
+	}
 	var out strings.Builder
 	for len(s.buf) > 0 {
 		if s.mathMode != "" {
@@ -471,7 +481,23 @@ func (s *GenUISanitizer) drain(eof bool) string {
 		out.WriteByte(s.buf[0])
 		s.buf = s.buf[1:]
 	}
+	if heldUTF8 != "" {
+		s.buf += heldUTF8
+	}
 	return out.String()
+}
+
+func incompleteUTF8Suffix(text string) int {
+	start := len(text) - (utf8.UTFMax - 1)
+	if start < 0 {
+		start = 0
+	}
+	for index := start; index < len(text); index++ {
+		if utf8.RuneStart(text[index]) && !utf8.FullRuneInString(text[index:]) {
+			return len(text) - index
+		}
+	}
+	return 0
 }
 
 func genUIPayloadText(raw string) string {
