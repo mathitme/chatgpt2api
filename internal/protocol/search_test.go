@@ -68,6 +68,23 @@ func TestSearchSourceLinksMatchesTurnReference(t *testing.T) {
 	}
 }
 
+func TestSearchSourcesCoverReferences(t *testing.T) {
+	text := `第一条 [来源][turn0search0]，第二条 <Link ref="turn0search1"/>。`
+	complete := []SearchSource{
+		{Reference: "turn0search0", URL: "https://example.com/first"},
+		{Reference: "turn0search1", URL: "https://example.com/second"},
+	}
+	if !SearchSourcesCoverReferences(text, complete) {
+		t.Fatal("complete source references were reported as missing")
+	}
+	if SearchSourcesCoverReferences(text, complete[:1]) {
+		t.Fatal("missing source reference was reported as complete")
+	}
+	if SearchSourcesCoverReferences("a direct URL https://example.com", complete) {
+		t.Fatal("text without citation references was reported as complete")
+	}
+}
+
 func TestPreserveSearchCitationMarkers(t *testing.T) {
 	for input, want := range map[string]string{
 		"claim \ue200cite\ue202turn0search1\ue201":                                "claim [来源][turn0search1]",
@@ -202,5 +219,11 @@ func TestHasSearchCitationMarker(t *testing.T) {
 		if !HasSearchCitationMarker(text) {
 			t.Errorf("citation marker not detected in %q", text)
 		}
+	}
+	if !HasSearchCitationReference(`ref="turn656313news18"`) {
+		t.Fatal("citation reference was not detected")
+	}
+	if HasSearchCitationReference("direct link https://example.com/report") {
+		t.Fatal("direct URL was detected as a citation reference")
 	}
 }
