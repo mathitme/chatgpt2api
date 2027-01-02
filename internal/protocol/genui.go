@@ -124,8 +124,9 @@ func (s *GenUISanitizer) drain(eof bool) string {
 			}
 			keep := len(s.mathMode) - 1
 			if len(s.buf) > keep {
-				out.WriteString(s.buf[:len(s.buf)-keep])
-				s.buf = s.buf[len(s.buf)-keep:]
+				end := utf8PrefixBoundary(s.buf, len(s.buf)-keep)
+				out.WriteString(s.buf[:end])
+				s.buf = s.buf[end:]
 			}
 			break
 		}
@@ -228,8 +229,9 @@ func (s *GenUISanitizer) drain(eof bool) string {
 				keep = 0
 			}
 			if len(s.buf) > keep {
-				out.WriteString(s.buf[:len(s.buf)-keep])
-				s.buf = s.buf[len(s.buf)-keep:]
+				end := utf8PrefixBoundary(s.buf, len(s.buf)-keep)
+				out.WriteString(s.buf[:end])
+				s.buf = s.buf[end:]
 			}
 			break
 		}
@@ -498,6 +500,16 @@ func incompleteUTF8Suffix(text string) int {
 		}
 	}
 	return 0
+}
+
+func utf8PrefixBoundary(text string, end int) int {
+	if end > len(text) {
+		end = len(text)
+	}
+	for end > 0 && end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return end
 }
 
 func genUIPayloadText(raw string) string {

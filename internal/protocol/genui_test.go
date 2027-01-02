@@ -168,6 +168,38 @@ func TestGenUISanitizerPreservesSplitUTF8(t *testing.T) {
 	}
 }
 
+func TestGenUISanitizerPreservesUTF8AtHeldMarkerBoundary(t *testing.T) {
+	cases := []struct {
+		name   string
+		chunks []string
+	}{
+		{name: "code fence", chunks: []string{"```text\n更多商品选择", "\n```"}},
+		{name: "math block", chunks: []string{"\\[\n更多商品选择", "\n\\]"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sanitizer := NewGenUISanitizer()
+			var got strings.Builder
+			for _, chunk := range tc.chunks {
+				delta := sanitizer.Feed(chunk)
+				if !utf8.ValidString(delta) {
+					t.Fatalf("Feed emitted invalid UTF-8: %q", delta)
+				}
+				got.WriteString(delta)
+			}
+			tail := sanitizer.Flush()
+			if !utf8.ValidString(tail) {
+				t.Fatalf("Flush emitted invalid UTF-8: %q", tail)
+			}
+			got.WriteString(tail)
+			want := strings.Join(tc.chunks, "")
+			if got.String() != want {
+				t.Fatalf("streamed text = %q, want %q", got.String(), want)
+			}
+		})
+	}
+}
+
 func TestGenUISanitizerPreservesMathAndPlainBraces(t *testing.T) {
 	text := `$X<Y$ and {name} and {x.y} plus <Ce^{-\alpha n}`
 	if got := SanitizeText(text); got != text {
