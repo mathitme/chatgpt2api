@@ -39,7 +39,7 @@ var (
 	genUILooseAttributePattern  = regexp.MustCompile(`(?i)(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|value|label|name|href|ref|title|color|size|direction|gap|align|radius|padding|width|height|background|theme|border|classname)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})(?:\s+[A-Za-z_:][-\w:.]*\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}))*\s*/?>`)
 	genUIImagePromptLine        = regexp.MustCompile(`(?i)^.*(?:query\s*=.*aspectratio\s*=.*maxwidth\s*=|aspectratio\s*=.*maxwidth\s*=).*\/?>\s*$`)
 	genUIOrphanHandlerTail      = regexp.MustCompile(`(?i)[A-Za-z_$][\w$]*\s*\+\s*"(?:\\.|[^"\\])*"\s*\)\s*\}\s*>[^\n]*`)
-	genUIStreamMarkerPattern    = regexp.MustCompile(`(?i)<\s*/?\s*(?:box|row|column|grid|card|section|list|text|title|badge|icon|radio|select|option|button|followup|caption|cite|citation|source|sources|pressable|field|label|visual_element_id)\b|\{@(?:body|const)\b|\{#each\b|\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|classname|color|direction|radius|padding)\s*=`)
+	genUIStreamMarkerPattern    = regexp.MustCompile(`(?i)<\s*/?\s*(?:box|row|column|grid|card|section|list|text|title|badge|icon|radio|select|option|button|followup|caption|cite|citation|source|sources|pressable|field|label|visual_element_id|escape)\b|\{@(?:body|const)\b|\{#each\b|\b(?:query|aspectratio|maxwidth|maxheight|on(?:click|change|submit)|classname|color|direction|radius|padding)\s*=`)
 	genUIOrphanComponentEnd     = regexp.MustCompile(`([\p{Han}\p{N}])(?:text|badge|row|box|card|column|radio|select|option|button|followup)\s*>`)
 	genUIEntityLabelPattern     = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"`)
 	genUIEntityTokenPattern     = regexp.MustCompile(`(?i)^turn\d+[A-Za-z]*(\d+)$`)
@@ -66,7 +66,7 @@ var (
 )
 
 func init() {
-	for _, name := range strings.Fields(`box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip visual_element_id`) {
+	for _, name := range strings.Fields(`box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip visual_element_id escape`) {
 		genUITags[name] = true
 	}
 	for name := range genUIEntityTypes {
@@ -873,7 +873,7 @@ func genUITagEnd(text string) (end int, name string, closeTag, dil, complete boo
 			return index + 1, name, closeTag, true, true
 		}
 	}
-	if strings.HasPrefix("box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip", name) {
+	if strings.HasPrefix("box row column grid stack card section list text title badge icon divider spacer progress markdown button checkbox radio textarea input slider select option link image img asyncimage cite elicitation elicitationsgroup followup command table table-row table-cell math equation formula latex chart callout pressable caption figcaption figure form field label note legend footnote hint tip visual_element_id escape", name) {
 		return 0, name, closeTag, true, false
 	}
 	return 0, name, closeTag, true, false

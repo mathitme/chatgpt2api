@@ -103,12 +103,19 @@ func TestSanitizeInlineGenUILinkCitation(t *testing.T) {
 }
 
 func TestSanitizeVisualElementIDMarkup(t *testing.T) {
-	text := `更多销售订单<visual_element_id="e1">以及后续说明</visual_element_id>。`
+	text := `更多销售订单<visual_element_id="e1"><escape></escape>以及后续说明</visual_element_id>。`
 	if got, want := SanitizeText(text), "更多销售订单以及后续说明。"; got != want {
 		t.Fatalf("visual element markup = %q, want %q", got, want)
 	}
 	if !HasGenUIMarkup(text) {
 		t.Fatal("visual element markup was not recognized")
+	}
+	escapeText := `前缀<escape>保留文本</escape>后缀`
+	if !HasGenUIMarkup(escapeText) {
+		t.Fatal("escape markup was not recognized")
+	}
+	if got, want := SanitizeText(escapeText), "前缀保留文本后缀"; got != want {
+		t.Fatalf("escape markup = %q, want %q", got, want)
 	}
 }
 
