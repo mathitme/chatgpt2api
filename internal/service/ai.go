@@ -44,11 +44,6 @@ type cachedProtocol struct {
 	ExpiresAt time.Time
 }
 
-type searchConversationFetchResult struct {
-	Detail map[string]any
-	Err    error
-}
-
 type ImageRequest struct {
 	Prompt         string
 	Model          string
@@ -136,20 +131,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		callLog.Update(map[string]any{"account_email": email})
 		callLog.Add("已选择上游账号", map[string]any{"account_email": email})
 		client := chatgpt.NewOpenAIBackendAPI(token, account.Proxy, s.proxy, s.config).WithAccountID(account.AccountID)
-		searchPrefetchCtx, cancelSearchPrefetch := context.WithCancel(ctx)
-		searchPrefetchStarted := false
-		var searchPrefetchCh chan searchConversationFetchResult
-		startSearchPrefetch := func(id string) {
-			if searchPrefetchStarted || id == "" {
-				return
-			}
-			searchPrefetchStarted = true
-			searchPrefetchCh = make(chan searchConversationFetchResult, 1)
-			go func() {
-				detail, fetchErr := client.SearchConversation(searchPrefetchCtx, id)
-				searchPrefetchCh <- searchConversationFetchResult{Detail: detail, Err: fetchErr}
-			}()
-		}
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
 		var rawBuilder strings.Builder
@@ -185,10 +166,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			}
 			return result
 		}
-		createdCallback := func(id string) error {
-			conversationID = id
-			return nil
-		}
 		conversationID, err = client.StartConversationWithEventCallback(ctx, messages, backendModel, effort, nil, search, func(value string) error {
 			rawBuilder.WriteString(value)
 			rawTail += value
@@ -196,9 +173,6 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				rawTail = rawTail[len(rawTail)-512:]
 			}
 			hasCitationMarker = hasCitationMarker || protocol.HasSearchCitationMarker(rawTail)
-			if hasCitationMarker && protocol.HasSearchCitationReference(rawTail) {
-				startSearchPrefetch(conversationID)
-			}
 			if search || citationMode || hasCitationMarker {
 				citationMode = true
 				value = protocol.PreserveSearchCitationMarkers(value)
@@ -253,34 +227,15 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 				}
 			}
 			return nil
-		}, createdCallback, eventCallback)
+		}, nil, eventCallback)
 		raw := rawBuilder.String()
-		if err != nil {
-			cancelSearchPrefetch()
-			if searchPrefetchStarted {
-				<-searchPrefetchCh
-			}
-		}
 		if err == nil {
 			if conversationID != "" && (search || protocol.HasSearchCitationMarker(raw)) {
-				if searchPrefetchStarted {
-					prefetched := <-searchPrefetchCh
-					searchDetail, err = prefetched.Detail, prefetched.Err
-					if err == nil {
-						searchSources = protocol.ExtractSearchSources(searchDetail)
-					}
-					if err != nil || !protocol.SearchSourcesCoverReferences(raw, searchSources) {
-						finalDetail, finalErr := client.SearchConversation(ctx, conversationID)
-						if finalErr == nil {
-							searchDetail, searchSources, err = finalDetail, protocol.ExtractSearchSources(finalDetail), nil
-						} else if err == nil {
-							err = finalErr
-						}
-					}
-				} else {
+				searchSources = currentSources()
+				if !protocol.SearchSourcesCoverReferences(raw, searchSources) {
 					searchDetail, err = client.SearchConversation(ctx, conversationID)
 					if err == nil {
-						searchSources = protocol.ExtractSearchSources(searchDetail)
+						searchSources = append(searchSources, protocol.ExtractSearchSources(searchDetail)...)
 					}
 				}
 				if err != nil {
@@ -344,7 +299,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 					}
 				}
 			}
-			if searchDetail != nil {
+			if searchDetail != nil || len(searchSources) > 0 {
 				sources := searchSources
 				// Non-streaming callers can receive the completed body after source
 				// metadata is available, so resolve reference-style citations into
@@ -383,10 +338,8 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 			if s.config.Account.RemoveConversation && conversationID != "" {
 				client.DeleteConversation(context.Background(), conversationID)
 			}
-			cancelSearchPrefetch()
 			break
 		}
-		cancelSearchPrefetch()
 		s.accounts.RecordTextError(ctx, token, err)
 		callLog.Add("上游调用失败", map[string]any{"error": err.Error(), "response_started": emitted})
 		if emitted || !invalidTokenError(err) {

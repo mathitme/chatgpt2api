@@ -220,10 +220,4 @@ func TestHasSearchCitationMarker(t *testing.T) {
 			t.Errorf("citation marker not detected in %q", text)
 		}
 	}
-	if !HasSearchCitationReference(`ref="turn656313news18"`) {
-		t.Fatal("citation reference was not detected")
-	}
-	if HasSearchCitationReference("direct link https://example.com/report") {
-		t.Fatal("direct URL was detected as a citation reference")
-	}
 }

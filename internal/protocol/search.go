@@ -295,10 +295,6 @@ func HasSearchCitationMarker(text string) bool {
 	return strings.Contains(text, "\ue200cite\ue202") || strings.Contains(text, "\ue200url\ue202") || searchCitationMarkerPattern.MatchString(text)
 }
 
-func HasSearchCitationReference(text string) bool {
-	return searchSourceReferenceTokenPattern.MatchString(text)
-}
-
 func HasSearchSourcePayload(value any) bool {
 	return hasSearchSourcePayload(value, 0)
 }
@@ -432,8 +428,7 @@ func SearchSourceLinks(sources []SearchSource, text, raw string) string {
 }
 
 // SearchSourcesCoverReferences reports whether every citation reference in the
-// streamed text already has a URL. A metadata prefetch can use this to decide
-// whether it can replace the complete post-stream conversation lookup.
+// streamed text already has a URL in the available source metadata.
 func SearchSourcesCoverReferences(text string, sources []SearchSource) bool {
 	references := searchSourceReferenceTokenPattern.FindAllString(text, -1)
 	if len(references) == 0 {
